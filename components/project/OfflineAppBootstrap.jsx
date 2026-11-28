@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { initCapacitorShell, isCapacitorNative } from "@/lib/capacitorApp"
 import { applyPendingUpdateWhenOnline, readOnline } from "@/components/fortress/offline"
+import { hydrateGroveStoreFromSession } from "@/lib/groveClientStore"
 import { SYNC_STATUS_EVENT } from "@/lib/syncStatus"
 import { hasOfflineQueue } from "@/lib/offlineSync"
 
@@ -58,6 +59,8 @@ export default function OfflineAppBootstrap() {
   }, [])
 
   useEffect(() => {
+    // Paint from last synced local data before any network work.
+    hydrateGroveStoreFromSession()
     void initCapacitorShell()
   }, [])
 
@@ -82,6 +85,7 @@ export default function OfflineAppBootstrap() {
       const paths = new Set([
         window.location.pathname,
         window.location.pathname.replace(/\/$/, "") || "/",
+        "/~offline",
       ])
       const match = window.location.pathname.match(/^(\/project\/[^/]+)/)
       if (match) {
@@ -89,13 +93,24 @@ export default function OfflineAppBootstrap() {
         ;[
           root,
           `${root}/dashboard/daily-value`,
+          `${root}/dashboard/weekly-value`,
+          `${root}/dashboard/monthly-value`,
+          `${root}/dashboard/project-to-date`,
           `${root}/dashboard/rate-analysis`,
           `${root}/dashboard/site-reports/daily`,
+          `${root}/dashboard/site-reports/weekly`,
           `${root}/dashboard/safety-health/plant-register`,
+          `${root}/dashboard/safety-health`,
+          `${root}/dashboard/qs-schedules`,
+          `${root}/dashboard/fuel-schedule`,
         ].forEach((path) => paths.add(path))
       }
       for (const path of paths) {
-        void fetch(path, { credentials: "same-origin", cache: "reload" }).catch(() => {})
+        void fetch(path, {
+          credentials: "same-origin",
+          cache: "reload",
+          headers: { Accept: "text/html" },
+        }).catch(() => {})
       }
     }
 
