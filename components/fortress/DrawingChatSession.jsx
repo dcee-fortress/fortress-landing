@@ -182,6 +182,7 @@ export default function DrawingChatSession({
         provider: online ? 'gemini' : 'tesseract',
         corrections,
         drawingFiles: drawingFile ? [drawingFile] : undefined,
+        fingerprint,
         signal,
       })
       if (signal?.aborted) return null

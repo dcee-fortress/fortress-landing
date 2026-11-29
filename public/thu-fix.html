@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+const sourceDay = [{"id":"mat-1794136883095-76xmv","date":"5/11/2026","activityDescription":"Road compaction","details":"Walkway processing and compaction fill","plantName":"Roller","fuelAllocated":"12.22","fuelPrice":"1.96","fuelCost":"","plantHire":"75","laborCost":"","totalCost":"","unit":"m","production":"104.4","rate":"","fuelAllocatedFormula":"=(110/9)","fuelPriceFormula":"=1.96","fuelCostFormula":"","plantHireFormula":"=75","laborCostFormula":"","totalCostFormula":"","productionFormula":"=104.4","rateFormula":""},{"id":"mat-1794136883095-13ud6","date":"5/11/2026","activityDescription":"Road grading","details":"Walkway Processing and compaction fill","plantName":"Grader","fuelAllocated":"36.67","fuelPrice":"1.96","fuelCost":"","plantHire":"225","laborCost":"","totalCost":"","unit":"m","production":"104.4","rate":"","fuelAllocatedFormula":"=(110/9)*3","fuelPriceFormula":"=1.96","fuelCostFormula":"","plantHireFormula":"=75*3","laborCostFormula":"","totalCostFormula":"","productionFormula":"","rateFormula":""},{"id":"mat-1794136883095-810c6","date":"5/11/2026","activityDescription":"Road watering","details":"Walkway processing and compaction fill","plantName":"Bowser","fuelAllocated":"40","fuelPrice":"1.96","fuelCost":"","plantHire":"150","laborCost":"","totalCost":"","unit":"m","production":"104.4","rate":"","fuelAllocatedFormula":"=40","fuelPriceFormula":"=1.96","fuelCostFormula":"","plantHireFormula":"=75*2","laborCostFormula":"","totalCostFormula":"","productionFormula":"","rateFormula":""},{"id":"mat-1794136883095-w0x5e","date":"5/11/2026","activityDescription":"Kerbing","details":"R5 and R11 by Rodcroft and Chitova","plantName":"","fuelAllocated":"","fuelPrice":"1.96","fuelCost":"","plantHire":"","laborCost":"78","totalCost":"","unit":"m","production":"23","rate":"","fuelAllocatedFormula":"","fuelPriceFormula":"","fuelCostFormula":"","plantHireFormula":"","laborCostFormula":"=6*13","totalCostFormula":"","productionFormula":"=23","rateFormula":""},{"id":"mat-1794136883095-maz5v","date":"5/11/2026","activityDescription":"250 micron black sheeting and sand bedding","details":"Road 3 by AnyMac & Mhonda","plantName":"","fuelAllocated":"","fuelPrice":"","fuelCost":"","plantHire":"","laborCost":"234","totalCost":"","unit":"m2","production":"317.72","rate":"","fuelAllocatedFormula":"","fuelPriceFormula":"","fuelCostFormula":"","plantHireFormula":"","laborCostFormula":"=18*13","totalCostFormula":"","productionFormula":"=259.92+57.8","rateFormula":""},{"id":"mat-1794136883095-a3amx","date":"5/11/2026","activityDescription":"Excavation","details":"Plattform 15","plantName":"Excavator","fuelAllocated":"61.11","fuelPrice":"1.96","fuelCost":"","plantHire":"375","laborCost":"","totalCost":"","unit":"m3","production":"372.9","rate":"","fuelAllocatedFormula":"=(110/9)*5","fuelPriceFormula":"=1.96","fuelCostFormula":"","plantHireFormula":"=75*5","laborCostFormula":"","totalCostFormula":"","productionFormula":"","rateFormula":""},{"id":"mat-1794287306509-68yy3","date":"5/11/2026","activityDescription":"Kerb haunching","details":"R5","plantName":"","fuelAllocated":"","fuelPrice":"","fuelCost":"","plantHire":"","laborCost":"91","totalCost":"","unit":"m","production":"52.6","rate":"","fuelAllocatedFormula":"","fuelPriceFormula":"","fuelCostFormula":"","plantHireFormula":"","laborCostFormula":"=7*13","totalCostFormula":"","productionFormula":"","rateFormula":""}]
+const targets = ["2026-11-06","2026-11-07","2026-11-08","2026-11-09","2026-11-10"]
+function displayDate(dayId) {
+  const [year, month, day] = dayId.split("-")
+  return Number(day) + "/" + Number(month) + "/" + year
+}
+function carry(dayId) {
+  return sourceDay.map((row, index) => ({ ...row, id: "mat-roll-" + dayId + "-" + (index + 1), date: displayDate(dayId) }))
+}
+function patch(raw, keyName) {
+  const store = JSON.parse(raw || "{}")
+  if (keyName === "grove-material-schedules") {
+    store["p-1789313935790::2026-11-05::0700-0900::value-earned"] = sourceDay
+  }
+  if (keyName === "grove-material-schedule-drafts") {
+    store["p-1789313935790::2026-11-05::0700-0900::value-earned"] = sourceDay
+    store["p-1789313935790::2026-11-05::0700-0900::value-earned::meta"] = { edited: false }
+    for (const dayId of targets) {
+      const key = "p-1789313935790::" + dayId + "::0700-0900::value-earned"
+      store[key] = carry(dayId)
+      store[key + "::meta"] = { edited: false }
+    }
+  }
+  return JSON.stringify(store)
+}
+for (const keyName of ["grove-material-schedules", "grove-material-schedule-drafts"]) {
+  const cacheKey = "grove-cache:" + keyName
+  const current = localStorage.getItem(cacheKey)
+  if (current) localStorage.setItem(cacheKey, patch(current, keyName))
+  const session = sessionStorage.getItem("grove-client-store-v1")
+  if (session) {
+    const snapshot = JSON.parse(session)
+    if (typeof snapshot[keyName] === "string") {
+      snapshot[keyName] = patch(snapshot[keyName], keyName)
+      sessionStorage.setItem("grove-client-store-v1", JSON.stringify(snapshot))
+    }
+  }
+}
+location.replace("/project/p-1789313935790/dashboard/daily-value/2026-11-06/hourly/0700-0900/material-schedule/value-earned")
+</script>

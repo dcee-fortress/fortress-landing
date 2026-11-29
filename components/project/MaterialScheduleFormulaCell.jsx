@@ -7,7 +7,12 @@ import {
   rememberMaterialFormula,
   searchMaterialFormulaSuggestions,
 } from "@/lib/materialFormulaMemory"
-import { commitFormulaInput, draftFormulaInput, isFormula } from "@/lib/materialScheduleFormulas"
+import {
+  commitFormulaInput,
+  draftFormulaInput,
+  evaluateFormula,
+  isFormula,
+} from "@/lib/materialScheduleFormulas"
 
 const TEXT_KEYBOARD_PROPS = {
   type: "text",
@@ -36,9 +41,12 @@ export default function MaterialScheduleFormulaCell({
   isSelected = false,
   columnLabel = "",
   suggest = null,
+  /** When true, idle/single-click shows the answer; double-click reveals the formula. */
+  revealFormulaOnDoubleClick = false,
 }) {
   const inputRef = useRef(null)
   const focusedRef = useRef(false)
+  const formulaEditRef = useRef(false)
   const draftRef = useRef("")
   const lastEmittedRef = useRef("")
   const source = formulaValue || String(rawValue ?? "")
@@ -50,12 +58,25 @@ export default function MaterialScheduleFormulaCell({
   const [menuRect, setMenuRect] = useState(null)
 
   const storedText = String(rawValue ?? "").trim()
-  const autoAnswer = storedText === "" ? String(fallbackDisplay ?? "").trim() : ""
+  const formulaText = String(formulaValue ?? "").trim()
+  const evaluatedFromFormula = isFormula(formulaText)
+    ? evaluateFormula(formulaText)
+    : isFormula(storedText)
+      ? evaluateFormula(storedText)
+      : null
+  const answerRaw =
+    evaluatedFromFormula != null && evaluatedFromFormula !== ""
+      ? evaluatedFromFormula
+      : isFormula(storedText)
+        ? ""
+        : rawValue
+  const answerText = String(answerRaw ?? "").trim()
+  const autoAnswer = answerText === "" ? String(fallbackDisplay ?? "").trim() : ""
   const idleValue =
-    storedText !== ""
+    answerText !== ""
       ? formatDisplay
-        ? formatDisplay(rawValue)
-        : String(rawValue ?? "")
+        ? formatDisplay(answerRaw)
+        : String(answerRaw ?? "")
       : autoAnswer
   const showAnswerWeight = numeric && Boolean(idleValue)
 
@@ -84,7 +105,7 @@ export default function MaterialScheduleFormulaCell({
   useEffect(() => {
     if (!inputRef.current) return
     // Keep the field in sync when rows change from outside (Undo, paste, replace).
-    if (focusedRef.current) {
+    if (focusedRef.current && formulaEditRef.current) {
       const loose = (value) => String(value ?? "").trim().replace(/%/g, "")
       // Ignore echoes of what this cell just saved (e.g. percent strip).
       if (
@@ -101,12 +122,21 @@ export default function MaterialScheduleFormulaCell({
       inputRef.current.value = source || idleValue
       return
     }
-    inputRef.current.value = idleValue
+    if (!focusedRef.current) {
+      inputRef.current.value = idleValue
+    }
   }, [idleValue, source])
 
   const showFormatted = (value) => {
     if (!inputRef.current) return
     const text = String(value ?? "").trim()
+    if (isFormula(text)) {
+      const evaluated = evaluateFormula(text)
+      if (evaluated != null && evaluated !== "") {
+        inputRef.current.value = formatDisplay ? formatDisplay(evaluated) : String(evaluated)
+        return
+      }
+    }
     if (!text) {
       inputRef.current.value = autoAnswer
       return
@@ -116,8 +146,39 @@ export default function MaterialScheduleFormulaCell({
 
   const persistDraft = (text) => {
     const { value, formula } = draftFormulaInput(text)
+    if (numeric && isFormula(text)) {
+      const evaluated = evaluateFormula(text)
+      const nextValue =
+        evaluated != null && evaluated !== ""
+          ? String(Math.round(Number(evaluated) * 100) / 100)
+          : isFormula(String(rawValue ?? ""))
+            ? String(answerRaw ?? "")
+            : String(rawValue ?? "")
+      lastEmittedRef.current = formula || nextValue
+      onChange(nextValue, formula)
+      return
+    }
     lastEmittedRef.current = formula || String(value ?? "")
     onChange(value, formula)
+  }
+
+  const enterFormulaEdit = (event) => {
+    formulaEditRef.current = true
+    const formulaSource = isFormula(sourceRef.current)
+      ? sourceRef.current
+      : isFormula(formulaText)
+        ? formulaText
+        : sourceRef.current
+    draftRef.current = formulaSource
+    setDraft(formulaSource)
+    if (event?.currentTarget) event.currentTarget.value = formulaSource
+    else if (inputRef.current) inputRef.current.value = formulaSource
+    setDismissed(false)
+    setActiveIndex(0)
+    const target = event?.currentTarget || inputRef.current
+    if (target) setMenuRect(target.getBoundingClientRect())
+    setMenuOpen(isFormula(formulaSource) || formulaSource === "=")
+    onLiveChange?.(formulaSource)
   }
 
   const rememberIfFormula = (formula) => {
@@ -183,6 +244,18 @@ export default function MaterialScheduleFormulaCell({
   const fieldHandlers = {
     onFocus: (event) => {
       focusedRef.current = true
+      onSelect?.()
+      if (revealFormulaOnDoubleClick && !formulaEditRef.current) {
+        // Single click: keep the calculated answer visible. Double-click reveals formula.
+        draftRef.current = idleValue
+        setDraft(idleValue)
+        event.target.value = idleValue
+        setMenuOpen(false)
+        refreshEntrySuggestions(idleValue, event.currentTarget)
+        onLiveChange?.(null)
+        return
+      }
+      formulaEditRef.current = true
       draftRef.current = sourceRef.current
       setDraft(sourceRef.current)
       event.target.value = sourceRef.current
@@ -191,11 +264,18 @@ export default function MaterialScheduleFormulaCell({
       setMenuRect(event.currentTarget.getBoundingClientRect())
       setMenuOpen(isFormula(sourceRef.current) || sourceRef.current === "=")
       refreshEntrySuggestions(sourceRef.current, event.currentTarget)
-      onSelect?.()
       onLiveChange?.(sourceRef.current)
+    },
+    onDoubleClick: (event) => {
+      if (!revealFormulaOnDoubleClick) return
+      event.preventDefault()
+      enterFormulaEdit(event)
     },
     onChange: (event) => {
       const text = event.target.value
+      if (revealFormulaOnDoubleClick && !formulaEditRef.current && text.trim().startsWith("=")) {
+        formulaEditRef.current = true
+      }
       draftRef.current = text
       setDraft(text)
       setDismissed(false)
@@ -208,6 +288,7 @@ export default function MaterialScheduleFormulaCell({
     },
     onBlur: () => {
       focusedRef.current = false
+      formulaEditRef.current = false
       entrySuggestions.close()
       const { value, formula } = commitFormulaInput(draftRef.current, numeric)
       const nextSource = formula || String(value ?? "")
@@ -268,8 +349,8 @@ export default function MaterialScheduleFormulaCell({
         event.preventDefault()
         draftRef.current = sourceRef.current
         setDraft(sourceRef.current)
-        event.currentTarget.value = sourceRef.current
-        persistDraft(sourceRef.current)
+        event.currentTarget.value = revealFormulaOnDoubleClick ? idleValue : sourceRef.current
+        if (!revealFormulaOnDoubleClick) persistDraft(sourceRef.current)
         event.currentTarget.blur()
       }
     },

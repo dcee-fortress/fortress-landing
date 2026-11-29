@@ -1,4 +1,4 @@
-import { startVisionPdfUpload } from "@/lib/vision/geminiVision"
+import { isGoogleUnreachableError, startVisionPdfUpload } from "@/lib/vision/geminiVision"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -14,6 +14,19 @@ export async function POST(request) {
     return Response.json(result)
   } catch (error) {
     const message = error?.message || "Could not start PDF upload"
+
+    // Never 502 when Google is down — client falls back to inline pages / Tesseract.
+    if (error?.fallback || error?.code === "GOOGLE_UNREACHABLE" || isGoogleUnreachableError(error)) {
+      return Response.json(
+        {
+          fallback: true,
+          error: "Google unreachable",
+          mode: "inline_pages",
+        },
+        { status: 200 },
+      )
+    }
+
     const status = /not configured/i.test(message)
       ? 503
       : /50 MB|Upload a PDF/i.test(message)

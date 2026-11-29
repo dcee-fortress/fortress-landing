@@ -599,13 +599,19 @@ const throwIfAborted = (signal) => {
   }
 }
 
-/** Upload PDF bytes to Gemini via the Fortress server so large PDFs can be read. */
+/**
+ * Upload PDF bytes to Gemini via the Fortress server.
+ * Returns { fileUri } on success, or { fallback: true } when Google is unreachable.
+ */
 export const uploadVisionPdf = async (file, { signal } = {}) => {
-  if (!readOnline()) throw new Error(offlineActionMessage(NETWORK_ACTIONS.vision))
   if (!file || file.size <= 0 || file.size > MAX_VISION_PDF_BYTES) {
     throw new Error('PDFs must be between 1 byte and 50 MB.')
   }
   throwIfAborted(signal)
+
+  if (!readOnline()) {
+    return { fallback: true, reason: 'offline' }
+  }
 
   let initResponse
   try {
@@ -621,9 +627,12 @@ export const uploadVisionPdf = async (file, { signal } = {}) => {
     })
   } catch (error) {
     if (error?.name === 'AbortError') throw error
-    throw new Error('Could not reach the vision server to prepare the PDF upload.')
+    return { fallback: true, reason: 'vision_server_unreachable' }
   }
   const initPayload = await initResponse.json().catch(() => ({}))
+  if (initPayload?.fallback || initPayload?.error === 'Google unreachable') {
+    return { fallback: true, reason: 'google_unreachable' }
+  }
   if (!initResponse.ok || typeof initPayload.uploadToken !== 'string') {
     throw new Error(initPayload?.error || 'Could not prepare the PDF upload.')
   }
@@ -648,9 +657,12 @@ export const uploadVisionPdf = async (file, { signal } = {}) => {
       })
     } catch (error) {
       if (error?.name === 'AbortError') throw error
-      throw new Error('Could not reach the Fortress server while uploading the PDF.')
+      return { fallback: true, reason: 'chunk_unreachable' }
     }
     const uploadPayload = await uploadResponse.json().catch(() => ({}))
+    if (uploadPayload?.fallback || uploadPayload?.error === 'Google unreachable') {
+      return { fallback: true, reason: 'google_unreachable' }
+    }
     if (!uploadResponse.ok) {
       throw new Error(uploadPayload?.error || 'Gemini could not upload a PDF chunk.')
     }
@@ -658,8 +670,8 @@ export const uploadVisionPdf = async (file, { signal } = {}) => {
       fileUri = uploadPayload?.file?.uri || ''
     }
   }
-  if (!fileUri) throw new Error('Gemini finished the PDF upload without returning a file.')
-  return fileUri
+  if (!fileUri) return { fallback: true, reason: 'missing_file_uri' }
+  return { fileUri }
 }
 
 const dataUrlToPdfFile = (dataUrl, fileName) => {
@@ -670,14 +682,25 @@ const dataUrlToPdfFile = (dataUrl, fileName) => {
   return new File([bytes], fileName || 'drawing.pdf', { type: mime || 'application/pdf' })
 }
 
+const postVisionExtract = async (visionInputs, { corrections = '', signal } = {}) => {
+  const response = await fetch(visionExtractUrl(), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      visionInputs,
+      corrections: String(corrections || '').trim() || undefined,
+    }),
+    signal,
+  })
+  const payload = await response.json().catch(() => ({}))
+  return { response, payload }
+}
+
 /** Calls Fortress backend — Gemini API key never leaves the server. Limit: 10 drawings / min. */
 export const extractSteelScheduleWithGemini = async (
   dataUrl,
   { corrections = '', dataUrls, visionInputs, drawingFiles, signal } = {},
 ) => {
-  if (!readOnline()) {
-    throw new Error(offlineActionMessage(NETWORK_ACTIONS.vision))
-  }
   throwIfAborted(signal)
   const sourceInputs =
     Array.isArray(visionInputs) && visionInputs.length
@@ -688,43 +711,60 @@ export const extractSteelScheduleWithGemini = async (
   if (!sourceInputs.length || sourceInputs.length > 8) {
     throw new Error('Upload between 1 and 8 drawing files at a time.')
   }
-  const inputs = await Promise.all(
-    sourceInputs.map(async (item, index) => {
-      throwIfAborted(signal)
-      if (item.fileUri) {
-        if (!String(item.fileUri).startsWith('https://generativelanguage.googleapis.com/')) {
-          throw new Error('Invalid uploaded drawing file.')
-        }
-        return item
+
+  if (!readOnline()) {
+    const err = new Error(offlineActionMessage(NETWORK_ACTIONS.vision))
+    err.code = 'GOOGLE_UNREACHABLE'
+    err.fallback = true
+    throw err
+  }
+
+  const inputs = []
+  for (let index = 0; index < sourceInputs.length; index += 1) {
+    throwIfAborted(signal)
+    const item = sourceInputs[index]
+    if (item.fileUri) {
+      if (!String(item.fileUri).startsWith('https://generativelanguage.googleapis.com/')) {
+        throw new Error('Invalid uploaded drawing file.')
       }
-      const { mime } = splitDataUrl(item.dataUrl)
-      if (!/pdf/i.test(mime)) return item
-      const file = drawingFiles?.[index] || dataUrlToPdfFile(item.dataUrl, `drawing-${index + 1}.pdf`)
-      return {
-        fileUri: await uploadVisionPdf(file, { signal }),
-        mimeType: 'application/pdf',
-      }
-    }),
-  )
-  const url = visionExtractUrl()
+      inputs.push(item)
+      continue
+    }
+    const { mime } = splitDataUrl(item.dataUrl)
+    if (!/pdf/i.test(mime)) {
+      inputs.push(item)
+      continue
+    }
+
+    const file = drawingFiles?.[index] || dataUrlToPdfFile(item.dataUrl, `drawing-${index + 1}.pdf`)
+    const uploaded = await uploadVisionPdf(file, { signal })
+    if (uploaded?.fallback) {
+      const { pdfFirstPagesAsDataUrls } = await import('./pdfPageImages.js')
+      const pageUrls = await pdfFirstPagesAsDataUrls(file, { maxPages: 2, signal })
+      pageUrls.forEach((pageUrl) => inputs.push({ dataUrl: pageUrl }))
+      continue
+    }
+    inputs.push({ fileUri: uploaded.fileUri, mimeType: 'application/pdf' })
+  }
+
   let response
+  let payload
   try {
-    response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        visionInputs: inputs,
-        corrections: String(corrections || '').trim() || undefined,
-      }),
-      signal,
-    })
+    ;({ response, payload } = await postVisionExtract(inputs, { corrections, signal }))
   } catch (error) {
     if (error?.name === 'AbortError') throw error
-    throw new Error(
-      'Could not reach the vision server. Keep `npm run dev` running and try again.',
-    )
+    const unreachable = new Error('Google unreachable')
+    unreachable.code = 'GOOGLE_UNREACHABLE'
+    unreachable.fallback = true
+    throw unreachable
   }
-  const payload = await response.json().catch(() => ({}))
+
+  if (payload?.fallback || payload?.error === 'Google unreachable') {
+    const unreachable = new Error('Google unreachable')
+    unreachable.code = 'GOOGLE_UNREACHABLE'
+    unreachable.fallback = true
+    throw unreachable
+  }
   if (!response.ok) {
     throw new Error(payload?.error || 'Vision server failed')
   }
@@ -917,29 +957,107 @@ export const parseSteelScheduleFromOcrText = (rawText = '') => {
   }
 }
 
-export const extractSteelScheduleWithTesseract = async (dataUrl) => {
-  const { mime } = splitDataUrl(dataUrl)
-  if (/pdf/i.test(mime)) {
-    throw new Error('Tesseract reads photos. Snap a picture of the schedule page, or use free Gemini for PDFs.')
-  }
-  const pkg = 'tesseract.js'
-  const { createWorker } = await import(/* @vite-ignore */ /* webpackIgnore: true */ pkg)
+const recognizeImagesWithTesseract = async (imageDataUrls, { signal } = {}) => {
+  const { createWorker } = await import(/* webpackIgnore: true */ 'tesseract.js')
   const worker = await createWorker('eng')
   try {
-    const {
-      data: { text },
-    } = await worker.recognize(dataUrl)
-    return parseSteelScheduleFromOcrText(text)
+    const chunks = []
+    for (const imageUrl of imageDataUrls) {
+      throwIfAborted(signal)
+      const {
+        data: { text },
+      } = await worker.recognize(imageUrl)
+      if (text?.trim()) chunks.push(text.trim())
+    }
+    return chunks.join('\n\n')
   } finally {
     await worker.terminate()
   }
 }
 
+export const extractSteelScheduleWithTesseract = async (
+  dataUrl,
+  { drawingFiles, fingerprint = '', signal } = {},
+) => {
+  throwIfAborted(signal)
+  const { mime } = splitDataUrl(dataUrl)
+  let text = ''
+  let pageCount = 1
+  let cacheKey = fingerprint
+
+  if (/pdf/i.test(mime)) {
+    const { fingerprintPdfBytes, pdfFirstPagesAsDataUrls } = await import('./pdfPageImages.js')
+    const { readCachedPdfOcr, writeCachedPdfOcr } = await import('./pdfOcrCache.js')
+    const file = drawingFiles?.[0] || dataUrlToPdfFile(dataUrl, 'drawing.pdf')
+    if (!cacheKey) cacheKey = await fingerprintPdfBytes(file)
+    const cached = await readCachedPdfOcr(cacheKey)
+    if (cached?.text) {
+      text = cached.text
+      pageCount = cached.pageCount || 2
+    } else {
+      const pages = await pdfFirstPagesAsDataUrls(file, { maxPages: 2, signal })
+      pageCount = pages.length
+      text = await recognizeImagesWithTesseract(pages, { signal })
+      await writeCachedPdfOcr(cacheKey, { text, pageCount, source: 'tesseract' })
+    }
+  } else {
+    text = await recognizeImagesWithTesseract([dataUrl], { signal })
+  }
+
+  try {
+    const schedule = parseSteelScheduleFromOcrText(text)
+    return {
+      ...schedule,
+      notes: `${schedule.notes || ''} Offline OCR (Tesseract) — Google unreachable; results computed locally.`.trim(),
+      source: schedule.source || 'schedule_read',
+      offline: true,
+    }
+  } catch (error) {
+    // Still return a usable empty-ish structure so the calculator can continue.
+    const drawing_type = inferDrawingTypeFromText(text)
+    if (GATE_DRAWING_TYPES.has(drawing_type)) {
+      return {
+        drawing_type,
+        source: 'schedule_read',
+        offline: true,
+        building: { length_m: null, width_m: null, height_m: null, name: null },
+        gate: { width_m: null, height_m: null, gate_type: null, design: null },
+        columns: [],
+        rafters: [],
+        purlins: [],
+        girts: [],
+        braces: [],
+        plates: [],
+        bolts: [],
+        other: [],
+        notes:
+          'Offline OCR ran without Google. Confirm opening size, type, and design — text was hard to read.',
+      }
+    }
+    throw error
+  }
+}
+
 export const extractSteelSchedule = async (
   dataUrl,
-  { provider = 'tesseract', corrections = '', drawingFiles, signal } = {},
+  { provider = 'tesseract', corrections = '', drawingFiles, fingerprint, signal } = {},
 ) => {
   const mode = provider === 'openai' ? 'gemini' : provider || 'tesseract'
-  if (mode === 'tesseract') return extractSteelScheduleWithTesseract(dataUrl)
-  return extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal })
+  if (mode === 'tesseract') {
+    return extractSteelScheduleWithTesseract(dataUrl, { drawingFiles, fingerprint, signal })
+  }
+  try {
+    return await extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal })
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error
+    // Gemini / Google down → local Tesseract so fabrication still calculates.
+    if (
+      error?.fallback ||
+      error?.code === 'GOOGLE_UNREACHABLE' ||
+      /google unreachable|offline|vision server|fetch failed/i.test(String(error?.message || ''))
+    ) {
+      return extractSteelScheduleWithTesseract(dataUrl, { drawingFiles, fingerprint, signal })
+    }
+    throw error
+  }
 }

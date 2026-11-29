@@ -6,6 +6,7 @@ import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import Icon from "@/components/icon/icon"
 import OfflineHistoryNav from "@/components/project/OfflineHistoryNav"
+import OfflineSyncHeaderControls from "@/components/project/OfflineSyncHeaderControls"
 import RestrictedAreaLoginDialog from "@/components/project/RestrictedAreaLoginDialog"
 import { useProjects } from "@/components/project/ProjectsProvider"
 import { APP_BRAND } from "@/lib/appBrand"
@@ -181,6 +182,8 @@ export default function ProjectMenu() {
               </div>
             ) : null}
           </div>
+
+          <OfflineSyncHeaderControls />
 
           <button
             type="button"

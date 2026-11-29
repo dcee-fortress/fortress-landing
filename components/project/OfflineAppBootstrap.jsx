@@ -3,9 +3,18 @@
 import { useEffect, useState } from "react"
 import { initCapacitorShell, isCapacitorNative } from "@/lib/capacitorApp"
 import { applyPendingUpdateWhenOnline, readOnline } from "@/components/fortress/offline"
-import { hydrateGroveStoreFromSession } from "@/lib/groveClientStore"
+import {
+  hydrateGroveStoreFromIndexedDb,
+  hydrateGroveStoreFromSession,
+  getGroveItem,
+  setGroveItem,
+} from "@/lib/groveClientStore"
 import { SYNC_STATUS_EVENT } from "@/lib/syncStatus"
-import { hasOfflineQueue } from "@/lib/offlineSync"
+import {
+  getOfflinePendingCount,
+  hasOfflineQueue,
+  hydrateOfflineQueueFromIndexedDb,
+} from "@/lib/offlineSync"
 
 /**
  * Registers the offline service worker, Capacitor shell, and Add-to-Home-Screen prompt
@@ -17,11 +26,13 @@ export default function OfflineAppBootstrap() {
   const [offline, setOffline] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [pendingOffline, setPendingOffline] = useState(false)
+  const [pendingCount, setPendingCount] = useState(0)
 
   useEffect(() => {
     const refresh = () => {
       setOffline(!readOnline())
       setPendingOffline(hasOfflineQueue())
+      setPendingCount(getOfflinePendingCount())
     }
     const rememberPath = () => {
       try {
@@ -61,6 +72,25 @@ export default function OfflineAppBootstrap() {
   useEffect(() => {
     // Paint from last synced local data before any network work.
     hydrateGroveStoreFromSession()
+    void hydrateGroveStoreFromIndexedDb({ onlyMissing: true })
+    void hydrateOfflineQueueFromIndexedDb().then(() => {
+      setPendingOffline(hasOfflineQueue())
+      setPendingCount(getOfflinePendingCount())
+    })
+    // Migrate legacy site-report notes into the synced grove key once.
+    try {
+      if (!getGroveItem("grove-site-report-notes")) {
+        const legacy = window.localStorage.getItem("grove-site-report-notes")
+        if (legacy) {
+          setGroveItem("grove-site-report-notes", legacy)
+          void import("@/lib/saveToPostgres").then(({ saveGroveKey }) =>
+            saveGroveKey("grove-site-report-notes", legacy)
+          )
+        }
+      }
+    } catch {
+      /* ignore */
+    }
     void initCapacitorShell()
   }, [])
 
@@ -207,7 +237,9 @@ export default function OfflineAppBootstrap() {
         role="status"
         className="fixed inset-x-0 top-0 z-[80] bg-emerald-600 px-3 py-1.5 text-center text-xs font-medium text-white"
       >
-        Uploading offline edits to the live database (last edit wins)…
+        {pendingCount > 0
+          ? `${pendingCount} pending sync ${pendingCount === 1 ? "entry" : "entries"} on this phone — tap Sync in the header to upload.`
+          : "Uploading offline edits to the live database (last edit wins)…"}
       </div>
     ) : null
 

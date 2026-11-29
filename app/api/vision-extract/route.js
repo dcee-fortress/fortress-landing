@@ -2,6 +2,7 @@ import {
   clientIpFromHeaders,
   DRAWING_RATE_LIMIT,
   extractVisionSchedule,
+  isGoogleUnreachableError,
 } from "@/lib/vision/geminiVision"
 
 export const runtime = "nodejs"
@@ -30,6 +31,17 @@ export async function POST(request) {
       },
     })
   } catch (error) {
+    if (error?.fallback || error?.code === "GOOGLE_UNREACHABLE" || isGoogleUnreachableError(error)) {
+      return Response.json(
+        {
+          fallback: true,
+          error: "Google unreachable",
+          mode: "offline",
+        },
+        { status: 200 },
+      )
+    }
+
     const status = Number(error?.status) || 502
     const headers = {}
     if (status === 429 && error?.retryAfterSec) {

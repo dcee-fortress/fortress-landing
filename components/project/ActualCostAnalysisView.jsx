@@ -248,9 +248,9 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const templateCaptureRef = useRef(null)
 
   const exportToPdf = async (mode = "download") => {
-    const { exportRateBuildUpPdf } = await import("@/lib/rateBuildUpPdf")
+    const { exportRateBuildUpPdf, filterFilledRateBuildUpRows } = await import("@/lib/rateBuildUpPdf")
     const source = rowsRef.current.length ? rowsRef.current : rows
-    const exportRows = source.map((row) => {
+    const exportRows = filterFilledRateBuildUpRows(source).map((row) => {
       if (isGrandTotalRow(row)) {
         return { ...row, ...resolveGrandTotalRow(row, groupCostRows(source, row.parentId)) }
       }
@@ -260,7 +260,6 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       projectName,
       rows: exportRows,
       mode,
-      templateElement: templateCaptureRef.current,
     })
   }
 
@@ -651,6 +650,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
             numeric={false}
             wrapText
             columnLabel={column.label}
+            revealFormulaOnDoubleClick
             onChange={(value, formula) => updateRow(rowIndex, column.key, value, formula, false)}
           />
           <button
@@ -714,6 +714,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
         numeric={Boolean(column.numeric)}
         wrapText={RATE_BUILD_UP_TEXT_KEYS.has(column.key) || !column.numeric}
         columnLabel={column.label}
+        revealFormulaOnDoubleClick
         formatDisplay={
           column.percent
             ? (value) =>
