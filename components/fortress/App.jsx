@@ -3714,8 +3714,6 @@ function FabricationCalculator({
       return
     }
 
-    if (needOnline(NETWORK_ACTIONS.drawing)) return
-
     const base = {
       ...project,
       drawing: dataUrl,
@@ -3738,17 +3736,28 @@ function FabricationCalculator({
     setProject(base)
     setObjections('')
 
-    const online = readOnline()
-    const provider = online ? 'gemini' : 'tesseract'
+    const onlineNow = readOnline()
+    const provider = onlineNow ? 'gemini' : 'tesseract'
     setAiBusy(true)
     setDrawingNote(
-      online
-        ? 'Reading plan… checking memory patterns and fabrication knowledge for type and dimensions…'
-        : 'Offline OCR reading drawing on this phone…',
+      onlineNow
+        ? 'Reading plan… Gemini first; Tesseract on this device if Google is down…'
+        : 'Offline OCR reading drawing on this phone with Tesseract…',
     )
     try {
-      const extracted = await extractSteelSchedule(dataUrl, { provider })
+      const extracted = await extractSteelSchedule(dataUrl, {
+        provider,
+        drawingFiles: kind === 'pdf' ? [file] : undefined,
+        fingerprint,
+      })
       applyVisionExtraction(extracted, base)
+      if (extracted?.needsApiKey) {
+        setDrawingNote(
+          'Tesseract OCR finished locally. Add GEMINI_API_KEY (Google AI Studio) for sharper cloud vision.',
+        )
+      } else if (extracted?.offline) {
+        setDrawingNote('Google was unreachable — Tesseract OCR finished on this device. Check quantities.')
+      }
     } catch (error) {
       setDrawingNote(
         error?.message
@@ -3762,12 +3771,11 @@ function FabricationCalculator({
 
   const runAiReadAgain = async () => {
     if (!project.drawing) return
-    if (needOnline(NETWORK_ACTIONS.vision)) return
     setAiBusy(true)
-    setDrawingNote('Reading plan again… identifying type, dimensions, and materials…')
+    setDrawingNote('Reading plan again… Gemini first, Tesseract if Google is down…')
     try {
       const extracted = await extractSteelSchedule(project.drawing, {
-        provider: 'gemini',
+        provider: readOnline() ? 'gemini' : 'tesseract',
         corrections: objections.trim(),
       })
       applyVisionExtraction(extracted, { ...project, schedule: [] }, { deferMeta: true })

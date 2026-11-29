@@ -759,14 +759,21 @@ export const extractSteelScheduleWithGemini = async (
     throw unreachable
   }
 
-  if (payload?.fallback || payload?.error === 'Google unreachable') {
-    const unreachable = new Error('Google unreachable')
-    unreachable.code = 'GOOGLE_UNREACHABLE'
+  if (shouldFallbackToTesseract(null, payload) || payload?.error === 'Google unreachable') {
+    const unreachable = new Error(payload?.error || 'Google unreachable')
+    unreachable.code = payload?.code || (payload?.needsApiKey ? 'GEMINI_NOT_CONFIGURED' : 'GOOGLE_UNREACHABLE')
     unreachable.fallback = true
+    unreachable.needsApiKey = Boolean(payload?.needsApiKey)
     throw unreachable
   }
   if (!response.ok) {
-    throw new Error(payload?.error || 'Vision server failed')
+    const err = new Error(payload?.error || 'Vision server failed')
+    if (shouldFallbackToTesseract(err, payload)) {
+      err.fallback = true
+      err.code = payload?.code || 'GOOGLE_UNREACHABLE'
+      err.needsApiKey = Boolean(payload?.needsApiKey)
+    }
+    throw err
   }
   if (!payload?.schedule) throw new Error('Vision server returned no schedule')
   return payload.schedule
@@ -957,22 +964,22 @@ export const parseSteelScheduleFromOcrText = (rawText = '') => {
   }
 }
 
+/** Browser ESM bundle + /public/tesseract assets — avoids Node worker → node-fetch → whatwg-url. */
 const recognizeImagesWithTesseract = async (imageDataUrls, { signal } = {}) => {
-  const { createWorker } = await import(/* webpackIgnore: true */ 'tesseract.js')
-  const worker = await createWorker('eng')
-  try {
-    const chunks = []
-    for (const imageUrl of imageDataUrls) {
-      throwIfAborted(signal)
-      const {
-        data: { text },
-      } = await worker.recognize(imageUrl)
-      if (text?.trim()) chunks.push(text.trim())
-    }
-    return chunks.join('\n\n')
-  } finally {
-    await worker.terminate()
+  const { recognizeImagesWithTesseract: run } = await import('./tesseractOcr.js')
+  return run(imageDataUrls, { signal })
+}
+
+/** True when Gemini/network failed in a way that on-device OCR can continue. */
+export const shouldFallbackToTesseract = (error, payload = null) => {
+  if (payload?.fallback || payload?.needsApiKey) return true
+  if (error?.fallback || error?.code === 'GOOGLE_UNREACHABLE' || error?.code === 'GEMINI_NOT_CONFIGURED') {
+    return true
   }
+  const msg = String(error?.message || payload?.error || '')
+  return /google unreachable|offline|vision server|fetch failed|not configured|GEMINI_API_KEY|no longer available|not found for API version|Failed to resolve module specifier|network|timeout|503|502|failed to fetch/i.test(
+    msg,
+  )
 }
 
 export const extractSteelScheduleWithTesseract = async (
@@ -1050,13 +1057,25 @@ export const extractSteelSchedule = async (
     return await extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal })
   } catch (error) {
     if (error?.name === 'AbortError') throw error
-    // Gemini / Google down → local Tesseract so fabrication still calculates.
-    if (
-      error?.fallback ||
-      error?.code === 'GOOGLE_UNREACHABLE' ||
-      /google unreachable|offline|vision server|fetch failed/i.test(String(error?.message || ''))
-    ) {
-      return extractSteelScheduleWithTesseract(dataUrl, { drawingFiles, fingerprint, signal })
+    // Gemini / Google down / missing key / model retired → on-device Tesseract.
+    if (shouldFallbackToTesseract(error)) {
+      try {
+        const schedule = await extractSteelScheduleWithTesseract(dataUrl, {
+          drawingFiles,
+          fingerprint,
+          signal,
+        })
+        if (error?.needsApiKey || error?.code === 'GEMINI_NOT_CONFIGURED') {
+          schedule.needsApiKey = true
+          schedule.notes = `${schedule.notes || ''} Add a Gemini API key for cloud vision; OCR ran locally for now.`.trim()
+        }
+        return schedule
+      } catch (ocrError) {
+        if (ocrError?.name === 'AbortError') throw ocrError
+        // Prefer a clear OCR error; keep Gemini context if OCR never started.
+        ocrError.needsApiKey = Boolean(error?.needsApiKey || error?.code === 'GEMINI_NOT_CONFIGURED')
+        throw ocrError
+      }
     }
     throw error
   }

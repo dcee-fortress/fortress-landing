@@ -60,6 +60,7 @@ export default function DrawingChatSession({
 }) {
   const fileRef = useRef(null)
   const extractAbortRef = useRef(null)
+  const [showGeminiHelp, setShowGeminiHelp] = useState(false)
   const [session, setSession] = useState(() => {
     const base = createEmptyDrawingSession()
     const withPercents =
@@ -171,11 +172,20 @@ export default function DrawingChatSession({
     if (fileRef.current) fileRef.current.value = ''
   }
 
+  const openGeminiKeyWalkthrough = () => {
+    setShowGeminiHelp(true)
+    try {
+      window.open('https://aistudio.google.com/apikey', '_blank', 'noopener,noreferrer')
+    } catch {
+      /* popup blocked — steps still show in-panel */
+    }
+  }
+
   const runExtract = async (
     dataUrl,
     { corrections = '', drawingName = '', fingerprint = '', drawingFile = null, signal } = {},
   ) => {
-    if (onNeedOnline?.('vision')) return null
+    // Never block on network — Gemini tries first when online; Tesseract runs locally if Google is down.
     patchSession({ busy: true, error: '' })
     try {
       const extracted = await extractSteelSchedule(dataUrl, {
@@ -186,6 +196,17 @@ export default function DrawingChatSession({
         signal,
       })
       if (signal?.aborted) return null
+      if (extracted?.needsApiKey || extracted?.offline) {
+        pushMessages(
+          makeMsg(
+            'assistant',
+            extracted?.needsApiKey
+              ? 'Cloud Gemini is not set up (or unreachable). I read this drawing on-device with Tesseract OCR. Open the Gemini key walkthrough to add your API key for sharper cloud vision.'
+              : 'Google was unreachable — I read this drawing on-device with Tesseract OCR. Check quantities against the plan.',
+          ),
+        )
+        if (extracted?.needsApiKey) openGeminiKeyWalkthrough()
+      }
       const nextProject = onApplyExtraction?.(extracted, {
         dataUrl,
         drawingName,
@@ -200,7 +221,17 @@ export default function DrawingChatSession({
       }
       const message = err?.message || 'Could not read the drawing.'
       patchSession({ error: message, busy: false })
-      pushMessages(makeMsg('assistant', `I could not finish reading the drawing: ${message}`))
+      if (err?.needsApiKey || /not configured|GEMINI_API_KEY/i.test(message)) {
+        openGeminiKeyWalkthrough()
+        pushMessages(
+          makeMsg(
+            'assistant',
+            `Drawing read failed and Gemini is not configured. Follow the API key steps that opened, then try the upload again. Detail: ${message}`,
+          ),
+        )
+      } else {
+        pushMessages(makeMsg('assistant', `I could not finish reading the drawing: ${message}`))
+      }
       return null
     } finally {
       patchSession({ busy: false })
@@ -221,10 +252,7 @@ export default function DrawingChatSession({
       )
       return
     }
-    if (onNeedOnline?.('drawing')) {
-      event.target.value = ''
-      return
-    }
+    // Upload always proceeds locally; vision falls back to Tesseract when Gemini/network fails.
     const consumed = onConsumeFreeUpload?.()
     if (consumed && consumed.ok === false) {
       event.target.value = ''
@@ -713,9 +741,9 @@ export default function DrawingChatSession({
           <button type="button" className="drawing-open-sticky-btn" onClick={openDrawing}>
             {pdfDrawing ? 'Open drawing PDF' : 'Open drawing'}
           </button>
-          <span className="drawing-open-sticky-name" title={project.drawingName || ''}>
+          <strong className="drawing-open-sticky-name" title={project.drawingName || ''}>
             {project.drawingName || (pdfDrawing ? 'Drawing.pdf' : 'Drawing')}
-          </span>
+          </strong>
           <button
             type="button"
             className="drawing-open-sticky-btn drawing-delete-btn"
@@ -725,6 +753,45 @@ export default function DrawingChatSession({
             {session.busy ? 'Stop & delete' : 'Delete PDF'}
           </button>
           {!subscriptionActive ? <span className="fab-freemium-sticker fab-freemium-sticker-sm">Freemium</span> : null}
+        </div>
+      ) : null}
+
+      {showGeminiHelp ? (
+        <div className="gemini-key-help" role="dialog" aria-label="Add Gemini API key">
+          <div className="gemini-key-help-card">
+            <h2>Add a Gemini API key</h2>
+            <p>
+              Cloud drawing vision needs a free Google AI Studio key on the server. While you set that
+              up, uploads still run with on-device Tesseract OCR.
+            </p>
+            <ol>
+              <li>
+                Open{' '}
+                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
+                  aistudio.google.com/apikey
+                </a>{' '}
+                (also opened in a new tab).
+              </li>
+              <li>Sign in with Google → <strong>Create API key</strong> → copy the key.</li>
+              <li>
+                Local: put <code>GEMINI_API_KEY=your_key</code> in the project <code>.env</code>, then
+                restart <code>npm run dev</code>.
+              </li>
+              <li>
+                Live (Vercel): Project → Settings → Environment Variables → add{' '}
+                <code>GEMINI_API_KEY</code> → Redeploy.
+              </li>
+              <li>Upload the drawing again for sharper cloud vision.</li>
+            </ol>
+            <div className="gemini-key-help-actions">
+              <button type="button" className="fab-next-btn" onClick={() => openGeminiKeyWalkthrough()}>
+                Open Google AI Studio
+              </button>
+              <button type="button" className="drawing-open-sticky-btn" onClick={() => setShowGeminiHelp(false)}>
+                Close
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
 

@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "predev": "node scripts/clean-dev-lock.mjs && node scripts/sync-pdfjs-worker.mjs",
-    "postinstall": "node scripts/sync-pdfjs-worker.mjs",
+    "predev": "node scripts/clean-dev-lock.mjs && node scripts/sync-pdfjs-worker.mjs && node scripts/sync-tesseract-assets.mjs",
+    "postinstall": "node scripts/sync-pdfjs-worker.mjs && node scripts/sync-tesseract-assets.mjs",
     "dev": "node --max-old-space-size=4096 ./node_modules/next/dist/bin/next dev --turbopack",
     "dev:turbopack": "node --max-old-space-size=4096 ./node_modules/next/dist/bin/next dev --turbopack",
     "dev:webpack": "node --max-old-space-size=4096 ./node_modules/next/dist/bin/next dev --webpack",

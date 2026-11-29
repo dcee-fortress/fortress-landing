@@ -15,23 +15,27 @@ export async function POST(request) {
   } catch (error) {
     const message = error?.message || "Could not start PDF upload"
 
-    // Never 502 when Google is down — client falls back to inline pages / Tesseract.
-    if (error?.fallback || error?.code === "GOOGLE_UNREACHABLE" || isGoogleUnreachableError(error)) {
+    // Never 502 when Google is down / key missing — client falls back to inline pages / Tesseract.
+    if (
+      error?.fallback ||
+      error?.code === "GOOGLE_UNREACHABLE" ||
+      error?.code === "GEMINI_NOT_CONFIGURED" ||
+      isGoogleUnreachableError(error) ||
+      /not configured|GEMINI_API_KEY/i.test(message)
+    ) {
       return Response.json(
         {
           fallback: true,
-          error: "Google unreachable",
+          error: /not configured|GEMINI_API_KEY/i.test(message) ? "Gemini not configured" : "Google unreachable",
+          code: error?.code || "GOOGLE_UNREACHABLE",
+          needsApiKey: /not configured|GEMINI_API_KEY/i.test(message),
           mode: "inline_pages",
         },
         { status: 200 },
       )
     }
 
-    const status = /not configured/i.test(message)
-      ? 503
-      : /50 MB|Upload a PDF/i.test(message)
-        ? 400
-        : 502
+    const status = /50 MB|Upload a PDF/i.test(message) ? 400 : 502
     return Response.json({ error: message }, { status })
   }
 }

@@ -31,12 +31,20 @@ export async function POST(request) {
       },
     })
   } catch (error) {
-    if (error?.fallback || error?.code === "GOOGLE_UNREACHABLE" || isGoogleUnreachableError(error)) {
+    if (
+      error?.fallback ||
+      error?.code === "GOOGLE_UNREACHABLE" ||
+      error?.code === "GEMINI_NOT_CONFIGURED" ||
+      isGoogleUnreachableError(error) ||
+      /not configured|GEMINI_API_KEY|unreachable|fetch failed/i.test(String(error?.message || ""))
+    ) {
       return Response.json(
         {
           fallback: true,
-          error: "Google unreachable",
+          error: error?.code === "GEMINI_NOT_CONFIGURED" ? "Gemini not configured" : "Google unreachable",
+          code: error?.code || "GOOGLE_UNREACHABLE",
           mode: "offline",
+          needsApiKey: error?.code === "GEMINI_NOT_CONFIGURED" || /not configured|GEMINI_API_KEY/i.test(String(error?.message || "")),
         },
         { status: 200 },
       )

@@ -3983,11 +3983,67 @@
 
 .drawing-open-sticky-name {
   min-width: 0;
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #1c1915;
+  letter-spacing: 0.01em;
+}
+
+.gemini-key-help {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(28, 25, 21, 0.45);
+}
+
+.gemini-key-help-card {
+  width: min(32rem, 100%);
+  max-height: min(90dvh, 40rem);
+  overflow: auto;
+  border-radius: 16px;
+  background: #fffdfb;
+  border: 1px solid rgba(28, 25, 21, 0.12);
+  box-shadow: 0 18px 40px rgba(28, 25, 21, 0.22);
+  padding: 18px 18px 16px;
+  color: #1c1915;
+}
+
+.gemini-key-help-card h2 {
+  margin: 0 0 8px;
+  font-size: 1.15rem;
+}
+
+.gemini-key-help-card p,
+.gemini-key-help-card li {
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.gemini-key-help-card ol {
+  margin: 10px 0 14px;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 8px;
+}
+
+.gemini-key-help-card code {
   font-size: 0.82rem;
-  color: #726a62;
+  background: #f1eee8;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.gemini-key-help-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .fab-saved-card {
