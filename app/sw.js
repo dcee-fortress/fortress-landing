@@ -25,6 +25,10 @@ function documentUrlFromRequest(request) {
   return url
 }
 
+/**
+ * Exact page match only. Never substitute project home / another QS page for a
+ * different route — that made Head QS margin-table / daily tables "not open".
+ */
 async function matchCachedPage(pathnameWithSearch) {
   const cache = await caches.open(PAGE_CACHE)
   const direct = await cache.match(pathnameWithSearch, { ignoreSearch: false })
@@ -32,16 +36,20 @@ async function matchCachedPage(pathnameWithSearch) {
   const ignoreSearch = await cache.match(pathnameWithSearch, { ignoreSearch: true })
   if (ignoreSearch) return ignoreSearch
 
-  const keys = await cache.keys()
-  const projectKeys = keys.filter((req) => {
-    try {
-      const path = new URL(req.url).pathname
-      return path.startsWith("/project/") || path.startsWith("/dashboard") || path.startsWith("/settings")
-    } catch {
-      return false
-    }
-  })
+  try {
+    const absolute = new URL(pathnameWithSearch, self.location.origin).href
+    const byHref = await cache.match(absolute)
+    if (byHref) return byHref
+  } catch {
+    /* ignore */
+  }
 
+  return null
+}
+
+/** Last-resort shell when offline and the exact route was never cached. */
+async function matchOfflineShellFallback(pathnameWithSearch) {
+  const cache = await caches.open(PAGE_CACHE)
   try {
     const wanted = new URL(pathnameWithSearch, self.location.origin)
     const match = wanted.pathname.match(/^\/project\/([^/]+)/)
@@ -51,27 +59,14 @@ async function matchCachedPage(pathnameWithSearch) {
         (await cache.match(home)) ||
         (await cache.match(new URL(home, self.location.origin).href))
       if (homeHit) return homeHit
-      const sameProject = projectKeys.find((req) =>
-        new URL(req.url).pathname.startsWith(`/project/${match[1]}`),
-      )
-      if (sameProject) {
-        const hit = await cache.match(sameProject)
-        if (hit) return hit
-      }
     }
   } catch {
     /* ignore */
   }
-
-  if (projectKeys[0]) {
-    const hit = await cache.match(projectKeys[0])
-    if (hit) return hit
-  }
-
   return (
     (await cache.match(START_URL)) ||
     (await cache.match(new URL(START_URL, self.location.origin).href)) ||
-    (await cache.match("/~offline")) ||
+    (await caches.match("/~offline")) ||
     null
   )
 }
@@ -114,7 +109,7 @@ async function cacheDocumentHtml(request) {
   }
 }
 
-/** Cache-first navigation: open cached HTML immediately (<1s), refresh in background when online. */
+/** Cache-first navigation: exact cached page only; fetch network for uncached routes. */
 async function handleNavigationRequest({ request, event }) {
   const url = new URL(request.url)
   const pathKey = url.pathname + url.search
@@ -129,8 +124,8 @@ async function handleNavigationRequest({ request, event }) {
   }
 
   if (offline) {
-    const offlinePage = await caches.match("/~offline")
-    if (offlinePage) return offlinePage
+    const shell = await matchOfflineShellFallback(pathKey)
+    if (shell) return shell
     return new Response("Opening Rodcroft…", {
       status: 200,
       headers: { "Content-Type": "text/html; charset=utf-8" },
@@ -150,8 +145,8 @@ async function handleNavigationRequest({ request, event }) {
     }
     return response
   } catch {
-    const offlinePage = await caches.match("/~offline")
-    if (offlinePage) return offlinePage
+    const shell = (await matchCachedPage(pathKey)) || (await matchOfflineShellFallback(pathKey))
+    if (shell) return shell
     return new Response("Opening Rodcroft…", {
       status: 200,
       headers: { "Content-Type": "text/html; charset=utf-8" },
