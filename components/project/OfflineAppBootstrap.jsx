@@ -60,9 +60,12 @@ export default function OfflineAppBootstrap() {
   useEffect(() => {
     const onStatus = (event) => {
       const state = event?.detail?.state
-      setSyncing(state === "syncing")
+      // Background sync stays silent so the UI is not covered on weak links.
+      setSyncing(state === "syncing" && event?.detail?.silent !== true)
       if (state === "synced" || state === "offline") {
+        setSyncing(false)
         setPendingOffline(hasOfflineQueue())
+        setPendingCount(getOfflinePendingCount())
       }
     }
     window.addEventListener(SYNC_STATUS_EVENT, onStatus)

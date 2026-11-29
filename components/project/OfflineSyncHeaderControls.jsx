@@ -52,9 +52,15 @@ export default function OfflineSyncHeaderControls() {
   const handleSync = async () => {
     if (syncing) return
     setSyncing(true)
+    // Hard cap so Sync never stays disabled forever on a hanging connection.
+    const watchdog = window.setTimeout(() => {
+      setSyncing(false)
+      refreshPending()
+    }, 22_000)
     try {
       await manualRefreshSync()
     } finally {
+      window.clearTimeout(watchdog)
       refreshPending()
       setSyncing(false)
     }

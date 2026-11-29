@@ -7,6 +7,34 @@ export const readOnline = () => {
   return navigator.onLine
 }
 
+/** True on 2G/3G / save-data — prefer local-first paths and short network budgets. */
+export const connectionIsSlow = () => {
+  if (typeof navigator === 'undefined') return false
+  const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection
+  if (!connection) return false
+  return Boolean(
+    connection.saveData ||
+      connection.effectiveType === 'slow-2g' ||
+      connection.effectiveType === '2g' ||
+      connection.effectiveType === '3g'
+  )
+}
+
+/** Prefer cache-first navigation when offline, slow, or installed as a PWA. */
+export const preferCacheFirstNavigation = () => {
+  if (!readOnline()) return true
+  if (connectionIsSlow()) return true
+  if (typeof window === 'undefined') return false
+  try {
+    if (window.matchMedia('(display-mode: standalone)').matches) return true
+    if (window.matchMedia('(display-mode: minimal-ui)').matches) return true
+    if (window.navigator.standalone === true) return true
+  } catch {
+    /* ignore */
+  }
+  return false
+}
+
 export const offlineActionMessage = (action = 'do that') =>
   `Connect to the internet to ${action}. Already saved projects, drawings, photos, and quotes on this device still open offline.`
 

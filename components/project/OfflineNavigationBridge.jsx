@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
-import { readOnline } from "@/components/fortress/offline"
+import { preferCacheFirstNavigation } from "@/components/fortress/offline"
 import { hydrateGroveStoreFromSession } from "@/lib/groveClientStore"
 
 function isAppPath(pathname) {
@@ -14,29 +14,16 @@ function isAppPath(pathname) {
   )
 }
 
-function isInstalledRodcroftApp() {
-  if (typeof window === "undefined") return false
-  try {
-    if (window.matchMedia("(display-mode: standalone)").matches) return true
-    if (window.matchMedia("(display-mode: minimal-ui)").matches) return true
-    if (window.navigator.standalone === true) return true
-  } catch {
-    /* ignore */
-  }
-  return false
-}
-
 /**
- * Offline + installed Rodcroft app: force full document navigations so the
- * service worker can open cached HTML in ~1s without waiting on RSC/network.
+ * Offline, slow network, or installed Rodcroft app: force full document navigations
+ * so the service worker can open cached HTML without waiting on RSC/network.
  */
 export default function OfflineNavigationBridge() {
   useEffect(() => {
     hydrateGroveStoreFromSession()
 
     const onClick = (event) => {
-      const preferCacheNav = !readOnline() || isInstalledRodcroftApp()
-      if (!preferCacheNav) return
+      if (!preferCacheFirstNavigation()) return
       if (event.defaultPrevented) return
       if (event.button !== 0) return
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return

@@ -138,7 +138,13 @@ async function handleNavigationRequest({ request, event }) {
   }
 
   try {
-    const response = await fetch(request)
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null
+    const timer =
+      controller && typeof self.setTimeout === "function"
+        ? self.setTimeout(() => controller.abort(), 6_000)
+        : 0
+    const response = await fetch(request, controller ? { signal: controller.signal } : undefined)
+    if (timer) self.clearTimeout(timer)
     if (response.ok) {
       event?.waitUntil?.(putPageCache(pathKey, url.href, response.clone()))
     }
@@ -200,7 +206,16 @@ const serwist = new Serwist({
         }
 
         try {
-          const response = await fetch(request)
+          const controller = typeof AbortController !== "undefined" ? new AbortController() : null
+          const timer =
+            controller && typeof self.setTimeout === "function"
+              ? self.setTimeout(() => controller.abort(), 5_000)
+              : 0
+          const response = await fetch(
+            request,
+            controller ? { signal: controller.signal } : undefined
+          )
+          if (timer) self.clearTimeout(timer)
           if (response.ok) {
             event?.waitUntil?.(
               Promise.all([
