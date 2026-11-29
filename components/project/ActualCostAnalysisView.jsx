@@ -248,16 +248,21 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const templateCaptureRef = useRef(null)
 
   const exportToPdf = async (mode = "download") => {
-    const { exportRateBuildUpPdf, filterFilledRateBuildUpRows } = await import("@/lib/rateBuildUpPdf")
+    const {
+      exportRateBuildUpPdf,
+      filterFilledRateBuildUpRows,
+      getFilledRateBuildUpRowIds,
+    } = await import("@/lib/rateBuildUpPdf")
     const source = rowsRef.current.length ? rowsRef.current : rows
-    // Resolve answers the same way the live grid does, then export a visual twin of filled rows.
+    // Resolve answers the same way the live grid does, then capture the live template WYSIWYG.
     const resolvedSource = source.map((row) => {
       if (isGrandTotalRow(row)) {
         return { ...row, ...resolveGrandTotalRow(row, groupCostRows(source, row.parentId)) }
       }
       return { ...row, ...resolveActualCostAnalysisRow(row) }
     })
-    if (!filterFilledRateBuildUpRows(resolvedSource).length) {
+    const filledRowIds = getFilledRateBuildUpRowIds(resolvedSource)
+    if (!filledRowIds.size || !filterFilledRateBuildUpRows(resolvedSource).length) {
       window.alert("No filled Rate build up rows to export yet. Enter costs on at least one activity first.")
       return
     }
@@ -265,6 +270,8 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       projectName,
       rows: resolvedSource,
       mode,
+      templateElement: templateCaptureRef.current,
+      filledRowIds,
     })
   }
 
@@ -662,7 +669,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
             type="button"
             onClick={() => addPlantSubRow(rowIndex)}
             title="Add plant row"
-            className="absolute bottom-0 right-0 inline-flex h-6 w-6 items-center justify-center rounded-md border border-zinc-300 bg-white text-zinc-700 shadow-sm transition hover:border-zinc-400 hover:bg-zinc-50"
+            className="no-print absolute bottom-0 right-0 inline-flex h-6 w-6 items-center justify-center rounded-md border border-zinc-300 bg-white text-zinc-700 shadow-sm transition hover:border-zinc-400 hover:bg-zinc-50"
           >
             <Icon name="plus" size={14} />
           </button>
@@ -832,6 +839,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
                   return (
                     <tr
                       key={row.id}
+                      data-row-id={row.id}
                       onContextMenu={(event) => {
                         if (grand) return
                         event.preventDefault()
