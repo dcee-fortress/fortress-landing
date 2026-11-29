@@ -59,6 +59,7 @@ export default function DrawingChatSession({
   jobTypeLabel,
 }) {
   const fileRef = useRef(null)
+  const extractAbortRef = useRef(null)
   const [session, setSession] = useState(() => {
     const base = createEmptyDrawingSession()
     const withPercents =
@@ -137,14 +138,53 @@ export default function DrawingChatSession({
     }
   }
 
-  const runExtract = async (dataUrl, { corrections = '', drawingName = '', fingerprint = '' } = {}) => {
+  const clearUploadedDrawing = ({ announce = true } = {}) => {
+    try {
+      extractAbortRef.current?.abort()
+    } catch {
+      /* ignore */
+    }
+    extractAbortRef.current = null
+    onUpdateProject?.({
+      drawing: '',
+      drawingName: '',
+      drawingFingerprint: '',
+      drawingKind: '',
+      drawingType: '',
+      jobType: '',
+      schedule: [],
+      drawingScript: '',
+      descriptionConfirmed: false,
+      quotePdfHtml: '',
+    })
+    setSession((prev) => ({
+      ...createEmptyDrawingSession(),
+      labourPercent: prev.labourPercent,
+      consumablesPercent: prev.consumablesPercent,
+      transportPercent: prev.transportPercent,
+      busy: false,
+      error: '',
+      messages: announce
+        ? [makeMsg('assistant', 'Uploaded drawing removed. Reading stopped — choose another PDF or photo.')]
+        : [],
+    }))
+    if (fileRef.current) fileRef.current.value = ''
+  }
+
+  const runExtract = async (
+    dataUrl,
+    { corrections = '', drawingName = '', fingerprint = '', drawingFile = null, signal } = {},
+  ) => {
     if (onNeedOnline?.('vision')) return null
     patchSession({ busy: true, error: '' })
     try {
       const extracted = await extractSteelSchedule(dataUrl, {
         provider: online ? 'gemini' : 'tesseract',
         corrections,
+        drawingFiles: drawingFile ? [drawingFile] : undefined,
+        signal,
       })
+      if (signal?.aborted) return null
       const nextProject = onApplyExtraction?.(extracted, {
         dataUrl,
         drawingName,
@@ -153,6 +193,10 @@ export default function DrawingChatSession({
       })
       return nextProject
     } catch (err) {
+      if (err?.name === 'AbortError' || signal?.aborted) {
+        patchSession({ busy: false, error: '' })
+        return null
+      }
       const message = err?.message || 'Could not read the drawing.'
       patchSession({ error: message, busy: false })
       pushMessages(makeMsg('assistant', `I could not finish reading the drawing: ${message}`))
@@ -186,10 +230,18 @@ export default function DrawingChatSession({
       return
     }
     const leftAfter = consumed && typeof consumed.left === 'number' ? consumed.left : null
+    try {
+      extractAbortRef.current?.abort()
+    } catch {
+      /* ignore */
+    }
+    const controller = new AbortController()
+    extractAbortRef.current = controller
     patchSession({ busy: true, error: '' })
     pushMessages(makeMsg('user', `Uploaded ${file.name}`))
     try {
       const dataUrl = await readFileAsDataUrl(file)
+      if (controller.signal.aborted) return
       const fingerprint = await fingerprintFile(file)
       const kind = file.type.includes('pdf') || /\.pdf$/i.test(file.name) ? 'pdf' : 'image'
       onUpdateProject?.({
@@ -197,18 +249,21 @@ export default function DrawingChatSession({
         drawingName: file.name,
         drawingFingerprint: fingerprint,
         drawingKind: kind,
+        quotePdfHtml: '',
       })
       const nextProject = await runExtract(dataUrl, {
         drawingName: file.name,
         fingerprint,
+        drawingFile: kind === 'pdf' ? file : null,
+        signal: controller.signal,
       })
-      if (!nextProject) return
+      if (!nextProject || controller.signal.aborted) return
       const explanation = buildDrawingExplanation(nextProject)
       refreshLinesFromProject(nextProject, { phase: 'explain' })
       let freemiumLine = ''
       if (!subscriptionActive && leftAfter != null) {
         if (leftAfter === 2) {
-          freemiumLine = '\n\n⚠ 2 free uses left — after that you need a subscription to upload new drawings.'
+          freemiumLine = '\n\n⚠ 2 free uses left — after that you need a subscription to upload more drawings.'
         } else if (leftAfter === 0) {
           freemiumLine = '\n\nThat was your last free drawing upload. Subscribe to upload more plans.'
         } else if (leftAfter > 0) {
@@ -222,9 +277,11 @@ export default function DrawingChatSession({
         ),
       )
     } catch (err) {
+      if (err?.name === 'AbortError' || controller.signal.aborted) return
       pushMessages(makeMsg('assistant', err?.message || 'Upload failed.'))
       patchSession({ busy: false })
     } finally {
+      if (extractAbortRef.current === controller) extractAbortRef.current = null
       if (fileRef.current) fileRef.current.value = ''
     }
   }
@@ -422,13 +479,22 @@ export default function DrawingChatSession({
       return
     }
 
+    try {
+      extractAbortRef.current?.abort()
+    } catch {
+      /* ignore */
+    }
+    const controller = new AbortController()
+    extractAbortRef.current = controller
     patchSession({ busy: true })
     const nextProject = await runExtract(project.drawing, {
       corrections: text,
       drawingName: project.drawingName,
       fingerprint: project.drawingFingerprint,
+      signal: controller.signal,
     })
-    if (!nextProject) return
+    if (extractAbortRef.current === controller) extractAbortRef.current = null
+    if (!nextProject || controller.signal.aborted) return
     const explanation = buildDrawingExplanation(nextProject)
     refreshLinesFromProject(nextProject)
     pushMessages(
@@ -560,8 +626,44 @@ export default function DrawingChatSession({
     }
   }
 
+  const buildQuotePdfHtml = (derived) => {
+    const { boq, priceRows } = derived
+    const linesHtml = priceRows
+      .map(
+        (row) =>
+          `<tr><td>${row.description || row.material}</td><td>${row.quantityLabel}</td><td>${Number(
+            row.unitPrice,
+          ).toFixed(2)}</td><td>${Number(row.totalPrice).toFixed(2)}</td></tr>`,
+      )
+      .join('')
+    return `<!doctype html><html><head><meta charset="utf-8"/><title>Quote — ${project.name || 'Fabrication'}</title>
+      <style>
+        body{font-family:Georgia,serif;padding:32px;color:#1c1915}
+        h1{font-size:1.6rem;margin:0 0 8px}
+        h2{font-size:1.05rem;margin:20px 0 8px}
+        table{width:100%;border-collapse:collapse;margin:8px 0 16px}
+        th,td{border-bottom:1px solid #ddd;padding:8px;text-align:left}
+        .sub{font-weight:700}
+        .tot{font-size:1.2rem;margin-top:20px}
+      </style></head><body>
+      <h1>${project.name || 'Fabrication quotation'}</h1>
+      <p>${project.client ? `Client: ${project.client}` : ''}</p>
+      <h2>Material cost summary</h2>
+      <table><thead><tr><th>Material</th><th>Qty</th><th>Unit price</th><th>Total</th></tr></thead>
+      <tbody>${linesHtml}
+      <tr class="sub"><td colspan="3">Material cost</td><td>$${boq.materials.toFixed(2)}</td></tr>
+      </tbody></table>
+      <h2>Add-ons</h2>
+      <p>Labour ${boq.labourPercent}%: $${boq.labour.toFixed(2)}</p>
+      <p>Consumables ${boq.consumablesPercent}%: $${boq.consumables.toFixed(2)}</p>
+      <p>Transport ${boq.transportPercent}%: $${boq.transport.toFixed(2)}</p>
+      <p class="tot"><strong>Total estimated price: $${boq.total.toFixed(2)}</strong></p>
+      </body></html>`
+  }
+
   const saveQuote = () => {
     const derived = syncProjectFromViews(session)
+    const quotePdfHtml = buildQuotePdfHtml(derived)
     onPersistPricing?.({
       ...pricingPatchFromUnitPrices(derived.priceRows),
       labourPercent: String(session.labourPercent),
@@ -569,6 +671,7 @@ export default function DrawingChatSession({
       transportPercent: String(session.transportPercent),
       marginPercent: String(session.transportPercent),
     })
+    onUpdateProject?.({ quotePdfHtml })
     onSaveQuote?.({
       kind: project.jobType,
       title: project.name || 'Drawing quote',
@@ -581,6 +684,7 @@ export default function DrawingChatSession({
       labourPercent: derived.boq.labourPercent,
       consumablesPercent: derived.boq.consumablesPercent,
       transportPercent: derived.boq.transportPercent,
+      quotePdfHtml,
       lines: derived.priceRows.map((row) => ({
         name: row.description || row.material,
         detail: row.quantityLabel,
@@ -588,7 +692,7 @@ export default function DrawingChatSession({
       })),
     })
     pushMessages(
-      makeMsg('assistant', `Quote saved at $${derived.boq.total.toFixed(2)}.`),
+      makeMsg('assistant', `Quote saved at $${derived.boq.total.toFixed(2)}. Open Documents to view the quotation PDF and drawing.`),
     )
   }
 
@@ -611,6 +715,14 @@ export default function DrawingChatSession({
           <span className="drawing-open-sticky-name" title={project.drawingName || ''}>
             {project.drawingName || (pdfDrawing ? 'Drawing.pdf' : 'Drawing')}
           </span>
+          <button
+            type="button"
+            className="drawing-open-sticky-btn drawing-delete-btn"
+            onClick={() => clearUploadedDrawing()}
+            aria-label="Delete uploaded drawing"
+          >
+            {session.busy ? 'Stop & delete' : 'Delete PDF'}
+          </button>
           {!subscriptionActive ? <span className="fab-freemium-sticker fab-freemium-sticker-sm">Freemium</span> : null}
         </div>
       ) : null}

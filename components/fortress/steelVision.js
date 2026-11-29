@@ -574,23 +574,154 @@ const visionExtractUrl = () => {
   return apiUrl('/api/vision-extract')
 }
 
+const visionUploadUrl = () => {
+  const url = visionExtractUrl()
+  const uploadUrl = url.replace(/\/vision-extract(?=\?|$)/, '/vision-upload')
+  if (uploadUrl === url) throw new Error('Vision upload endpoint is not configured.')
+  return uploadUrl
+}
+
+const visionUploadChunkUrl = () => {
+  const url = visionExtractUrl()
+  const chunkUrl = url.replace(/\/vision-extract(?=\?|$)/, '/vision-upload-chunk')
+  if (chunkUrl === url) throw new Error('Vision upload endpoint is not configured.')
+  return chunkUrl
+}
+
+export const MAX_VISION_PDF_BYTES = 50 * 1024 * 1024
+const VISION_PDF_CHUNK_BYTES = 4 * 1024 * 1024
+
+const throwIfAborted = (signal) => {
+  if (signal?.aborted) {
+    const err = new Error('Drawing upload cancelled.')
+    err.name = 'AbortError'
+    throw err
+  }
+}
+
+/** Upload PDF bytes to Gemini via the Fortress server so large PDFs can be read. */
+export const uploadVisionPdf = async (file, { signal } = {}) => {
+  if (!readOnline()) throw new Error(offlineActionMessage(NETWORK_ACTIONS.vision))
+  if (!file || file.size <= 0 || file.size > MAX_VISION_PDF_BYTES) {
+    throw new Error('PDFs must be between 1 byte and 50 MB.')
+  }
+  throwIfAborted(signal)
+
+  let initResponse
+  try {
+    initResponse = await fetch(visionUploadUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: file.name,
+        size: file.size,
+        mimeType: 'application/pdf',
+      }),
+      signal,
+    })
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error
+    throw new Error('Could not reach the vision server to prepare the PDF upload.')
+  }
+  const initPayload = await initResponse.json().catch(() => ({}))
+  if (!initResponse.ok || typeof initPayload.uploadToken !== 'string') {
+    throw new Error(initPayload?.error || 'Could not prepare the PDF upload.')
+  }
+
+  let fileUri = ''
+  for (let offset = 0; offset < file.size; offset += VISION_PDF_CHUNK_BYTES) {
+    throwIfAborted(signal)
+    const end = Math.min(offset + VISION_PDF_CHUNK_BYTES, file.size)
+    const command = end === file.size ? 'upload, finalize' : 'upload'
+    let uploadResponse
+    try {
+      uploadResponse = await fetch(visionUploadChunkUrl(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-Fortress-Upload-Token': initPayload.uploadToken,
+          'X-Goog-Upload-Offset': String(offset),
+          'X-Goog-Upload-Command': command,
+        },
+        body: file.slice(offset, end),
+        signal,
+      })
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error
+      throw new Error('Could not reach the Fortress server while uploading the PDF.')
+    }
+    const uploadPayload = await uploadResponse.json().catch(() => ({}))
+    if (!uploadResponse.ok) {
+      throw new Error(uploadPayload?.error || 'Gemini could not upload a PDF chunk.')
+    }
+    if (command === 'upload, finalize') {
+      fileUri = uploadPayload?.file?.uri || ''
+    }
+  }
+  if (!fileUri) throw new Error('Gemini finished the PDF upload without returning a file.')
+  return fileUri
+}
+
+const dataUrlToPdfFile = (dataUrl, fileName) => {
+  const { mime, base64 } = splitDataUrl(dataUrl)
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return new File([bytes], fileName || 'drawing.pdf', { type: mime || 'application/pdf' })
+}
+
 /** Calls Fortress backend — Gemini API key never leaves the server. Limit: 10 drawings / min. */
-export const extractSteelScheduleWithGemini = async (dataUrl, { corrections = '' } = {}) => {
+export const extractSteelScheduleWithGemini = async (
+  dataUrl,
+  { corrections = '', dataUrls, visionInputs, drawingFiles, signal } = {},
+) => {
   if (!readOnline()) {
     throw new Error(offlineActionMessage(NETWORK_ACTIONS.vision))
   }
-  splitDataUrl(dataUrl) // validate early
+  throwIfAborted(signal)
+  const sourceInputs =
+    Array.isArray(visionInputs) && visionInputs.length
+      ? visionInputs
+      : (Array.isArray(dataUrls) && dataUrls.length ? dataUrls : [dataUrl])
+          .filter(Boolean)
+          .map((item) => ({ dataUrl: item }))
+  if (!sourceInputs.length || sourceInputs.length > 8) {
+    throw new Error('Upload between 1 and 8 drawing files at a time.')
+  }
+  const inputs = await Promise.all(
+    sourceInputs.map(async (item, index) => {
+      throwIfAborted(signal)
+      if (item.fileUri) {
+        if (!String(item.fileUri).startsWith('https://generativelanguage.googleapis.com/')) {
+          throw new Error('Invalid uploaded drawing file.')
+        }
+        return item
+      }
+      const { mime } = splitDataUrl(item.dataUrl)
+      if (!/pdf/i.test(mime)) return item
+      const file = drawingFiles?.[index] || dataUrlToPdfFile(item.dataUrl, `drawing-${index + 1}.pdf`)
+      return {
+        fileUri: await uploadVisionPdf(file, { signal }),
+        mimeType: 'application/pdf',
+      }
+    }),
+  )
   const url = visionExtractUrl()
   let response
   try {
     response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dataUrl, corrections: String(corrections || '').trim() || undefined }),
+      body: JSON.stringify({
+        visionInputs: inputs,
+        corrections: String(corrections || '').trim() || undefined,
+      }),
+      signal,
     })
-  } catch {
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error
     throw new Error(
-      'Could not reach the vision server. Run `npm run dev` (starts web + Gemini backend) and try again.',
+      'Could not reach the vision server. Keep `npm run dev` running and try again.',
     )
   }
   const payload = await response.json().catch(() => ({}))
@@ -804,8 +935,11 @@ export const extractSteelScheduleWithTesseract = async (dataUrl) => {
   }
 }
 
-export const extractSteelSchedule = async (dataUrl, { provider = 'tesseract', corrections = '' } = {}) => {
+export const extractSteelSchedule = async (
+  dataUrl,
+  { provider = 'tesseract', corrections = '', drawingFiles, signal } = {},
+) => {
   const mode = provider === 'openai' ? 'gemini' : provider || 'tesseract'
   if (mode === 'tesseract') return extractSteelScheduleWithTesseract(dataUrl)
-  return extractSteelScheduleWithGemini(dataUrl, { corrections })
+  return extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal })
 }

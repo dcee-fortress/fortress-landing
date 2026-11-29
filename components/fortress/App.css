@@ -3977,6 +3977,10 @@
   filter: brightness(1.05);
 }
 
+.drawing-delete-btn {
+  background: #7a2e2e;
+}
+
 .drawing-open-sticky-name {
   min-width: 0;
   overflow: hidden;
@@ -3984,6 +3988,23 @@
   white-space: nowrap;
   font-size: 0.82rem;
   color: #726a62;
+}
+
+.fab-saved-card {
+  display: grid;
+  gap: 8px;
+}
+
+.fab-saved-doc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 4px 4px;
+}
+
+.fab-saved-doc-actions .fab-next-btn {
+  padding: 8px 12px;
+  font-size: 0.78rem;
 }
 
 .drawing-chat-head {

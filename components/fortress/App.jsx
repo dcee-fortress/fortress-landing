@@ -1682,6 +1682,7 @@ const emptyProject = () => ({
   marginPercent: '',
   transportPercent: '',
   quoteTotal: 0,
+  quotePdfHtml: '',
   at: 0,
 })
 
@@ -3165,6 +3166,7 @@ function FabricationCalculator({
       ...project,
       id: project.id || makeId('proj'),
       quoteTotal: finalQuote?.total || 0,
+      quotePdfHtml: finalQuote?.quotePdfHtml || project.quotePdfHtml || '',
       at: Date.now(),
       gate: project.jobType === 'gate' ? { ...(project.gate || {}), name: finalQuote?.title || project.name } : project.gate,
     }
@@ -3851,6 +3853,23 @@ function FabricationCalculator({
         <div className="fab-drawing-actions">
           <button type="button" className="fab-next-btn fab-btn-outline" onClick={openDrawing}>
             Open {project.drawingKind === 'pdf' ? 'PDF' : 'photo'}
+          </button>
+          <button
+            type="button"
+            className="fab-next-btn fab-btn-outline drawing-delete-btn"
+            onClick={() => {
+              setAiBusy(false)
+              setDrawingNote('')
+              setNote('')
+              setProject((prev) => ({
+                ...emptyProject(),
+                id: prev.id,
+                name: prev.name,
+                client: prev.client,
+              }))
+            }}
+          >
+            {aiBusy ? 'Stop & delete PDF' : 'Delete PDF'}
           </button>
           <button type="button" className="fab-go-btn" disabled={aiBusy} onClick={runAiReadAgain}>
             {aiBusy ? 'READING PLAN…' : 'READ PLAN → DETECT TYPE'}
@@ -5282,20 +5301,59 @@ function FabricationCalculator({
             {projects.length ? (
               <div className="fab-saved">
                 {projects.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="fab-saved-open"
-                    onClick={() => openProject(item)}
-                  >
-                    <div>
-                      <strong>{item.name}</strong>
-                      <span>
-                        {item.client || '—'} · {jobTypeLabel(item.jobType, item.drawingType)}
-                      </span>
+                  <article key={item.id} className="fab-saved-card">
+                    <button
+                      type="button"
+                      className="fab-saved-open"
+                      onClick={() => openProject(item)}
+                    >
+                      <div>
+                        <strong>{item.name}</strong>
+                        <span>
+                          {item.client || '—'} · {jobTypeLabel(item.jobType, item.drawingType)}
+                        </span>
+                      </div>
+                      <span>{formatPrice(item.quoteTotal)}</span>
+                    </button>
+                    <div className="fab-saved-doc-actions">
+                      {item.quotePdfHtml ? (
+                        <button
+                          type="button"
+                          className="fab-next-btn fab-btn-outline"
+                          onClick={() =>
+                            setDrawingViewer({
+                              src: `data:text/html;charset=utf-8,${encodeURIComponent(item.quotePdfHtml)}`,
+                              name: `${item.name || 'Quote'} — quotation`,
+                              kind: 'pdf',
+                            })
+                          }
+                        >
+                          Quotation PDF
+                        </button>
+                      ) : (
+                        <span className="fab-note">No quotation PDF yet</span>
+                      )}
+                      {item.drawing ? (
+                        <button
+                          type="button"
+                          className="fab-next-btn fab-btn-outline"
+                          onClick={() =>
+                            setDrawingViewer({
+                              src: item.drawing,
+                              name: item.drawingName || 'Drawing',
+                              kind:
+                                item.drawingKind ||
+                                (String(item.drawing).startsWith('data:application/pdf') ? 'pdf' : 'image'),
+                            })
+                          }
+                        >
+                          {item.drawingKind === 'pdf' || String(item.drawingName || '').toLowerCase().endsWith('.pdf')
+                            ? 'Drawing PDF'
+                            : 'Drawing'}
+                        </button>
+                      ) : null}
                     </div>
-                    <span>{formatPrice(item.quoteTotal)}</span>
-                  </button>
+                  </article>
                 ))}
               </div>
             ) : (

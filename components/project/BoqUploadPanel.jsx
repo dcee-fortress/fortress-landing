@@ -298,7 +298,7 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
             <input
               ref={inputRef}
               type="file"
-              accept=".pdf,.xlsx,.xls,.csv,application/pdf"
+              accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.xlsx,application/vnd.ms-excel,.xls,text/csv,.csv"
               className="hidden"
               onChange={handleFileSelect}
             />
@@ -309,8 +309,11 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
               className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-800 disabled:opacity-60"
             >
               <Icon name="file-down" size={16} />
-              {isUploading ? "Reading BOQ…" : "Upload PDF or Excel"}
+              {isUploading ? "Reading BOQ…" : "Upload PDF"}
             </button>
+            <p className="max-w-[14rem] text-right text-[11px] leading-snug text-emerald-900/70">
+              PDF preferred. Excel / CSV also accepted. Opens Rate build up from these BOQ rows.
+            </p>
           </div>
         </div>
 

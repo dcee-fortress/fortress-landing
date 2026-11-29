@@ -97,12 +97,17 @@ export default function OfflineAppBootstrap() {
           `${root}/dashboard/monthly-value`,
           `${root}/dashboard/project-to-date`,
           `${root}/dashboard/rate-analysis`,
+          `${root}/dashboard/rate-analysis/actual-cost`,
           `${root}/dashboard/site-reports/daily`,
           `${root}/dashboard/site-reports/weekly`,
           `${root}/dashboard/safety-health/plant-register`,
           `${root}/dashboard/safety-health`,
           `${root}/dashboard/qs-schedules`,
+          `${root}/dashboard/qs-overview`,
           `${root}/dashboard/fuel-schedule`,
+          `${root}/dashboard/material-schedule`,
+          `${root}/dashboard/plant-on-site`,
+          "/settings",
         ].forEach((path) => paths.add(path))
       }
       for (const path of paths) {

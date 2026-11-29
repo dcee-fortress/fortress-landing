@@ -245,6 +245,8 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     })
   }, [rows])
 
+  const templateCaptureRef = useRef(null)
+
   const exportToPdf = async (mode = "download") => {
     const { exportRateBuildUpPdf } = await import("@/lib/rateBuildUpPdf")
     const source = rowsRef.current.length ? rowsRef.current : rows
@@ -254,7 +256,12 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       }
       return { ...row, ...resolveActualCostAnalysisRow(row) }
     })
-    await exportRateBuildUpPdf({ projectName, rows: exportRows, mode })
+    await exportRateBuildUpPdf({
+      projectName,
+      rows: exportRows,
+      mode,
+      templateElement: templateCaptureRef.current,
+    })
   }
 
   const updateRow = (rowIndex, field, value, formula = "", percentOnly = false) => {
@@ -794,6 +801,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
               </p>
             </div>
           ) : (
+            <div ref={templateCaptureRef} className="rate-build-up-pdf-capture bg-white">
             <table className="w-full min-w-[2100px] border-collapse text-sm">
               <thead className="sticky top-0 z-20">
                 <tr className="border-b-2 border-zinc-900 bg-zinc-900 text-left text-white">
@@ -805,7 +813,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
                       {column.label}
                     </th>
                   ))}
-                  <th className="sticky top-0 z-20 w-24 bg-zinc-900 px-3 py-3 text-right font-semibold">
+                  <th className="no-print sticky top-0 z-20 w-24 bg-zinc-900 px-3 py-3 text-right font-semibold">
                     Delete
                   </th>
                 </tr>
@@ -849,7 +857,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
                           {renderCell(row, rowIndex, column, resolved)}
                         </td>
                       ))}
-                      <td className="px-3 py-3 text-right align-top">
+                      <td className="no-print px-3 py-3 text-right align-top">
                         {grand ? null : (
                           <button
                             type="button"
@@ -866,6 +874,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
                 })}
               </tbody>
             </table>
+            </div>
           )}
         </div>
 

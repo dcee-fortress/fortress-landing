@@ -14,17 +14,29 @@ function isAppPath(pathname) {
   )
 }
 
+function isInstalledRodcroftApp() {
+  if (typeof window === "undefined") return false
+  try {
+    if (window.matchMedia("(display-mode: standalone)").matches) return true
+    if (window.matchMedia("(display-mode: minimal-ui)").matches) return true
+    if (window.navigator.standalone === true) return true
+  } catch {
+    /* ignore */
+  }
+  return false
+}
+
 /**
- * While offline, force same-origin app link clicks to full document navigations.
- * Soft Next.js RSC hops fail without a network; the service worker can still
- * serve the last cached HTML shell and localStorage keeps the last synced data.
+ * Offline + installed Rodcroft app: force full document navigations so the
+ * service worker can open cached HTML in ~1s without waiting on RSC/network.
  */
 export default function OfflineNavigationBridge() {
   useEffect(() => {
     hydrateGroveStoreFromSession()
 
     const onClick = (event) => {
-      if (readOnline()) return
+      const preferCacheNav = !readOnline() || isInstalledRodcroftApp()
+      if (!preferCacheNav) return
       if (event.defaultPrevented) return
       if (event.button !== 0) return
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
