@@ -250,21 +250,20 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const exportToPdf = async (mode = "download") => {
     const { exportRateBuildUpPdf, filterFilledRateBuildUpRows } = await import("@/lib/rateBuildUpPdf")
     const source = rowsRef.current.length ? rowsRef.current : rows
-    // Resolve answers first, then keep only rows with real build-up entries.
+    // Resolve answers the same way the live grid does, then export a visual twin of filled rows.
     const resolvedSource = source.map((row) => {
       if (isGrandTotalRow(row)) {
         return { ...row, ...resolveGrandTotalRow(row, groupCostRows(source, row.parentId)) }
       }
       return { ...row, ...resolveActualCostAnalysisRow(row) }
     })
-    const exportRows = filterFilledRateBuildUpRows(resolvedSource)
-    if (!exportRows.length) {
+    if (!filterFilledRateBuildUpRows(resolvedSource).length) {
       window.alert("No filled Rate build up rows to export yet. Enter costs on at least one activity first.")
       return
     }
     await exportRateBuildUpPdf({
       projectName,
-      rows: exportRows,
+      rows: resolvedSource,
       mode,
     })
   }
