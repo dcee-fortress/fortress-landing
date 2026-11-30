@@ -36,17 +36,17 @@ export const preferCacheFirstNavigation = () => {
 }
 
 export const offlineActionMessage = (action = 'do that') =>
-  `Connect to the internet to ${action}. Already saved projects, drawings, photos, and quotes on this device still open offline.`
+  `Connect to the internet to ${action}. Saved projects, drawings, quotes, and on-device OCR still work offline.`
 
 export const NETWORK_ACTIONS = {
   post: 'upload a new post or testimonial',
-  drawing: 'upload a new drawing',
+  drawing: 'sync a drawing to the live feed',
   photo: 'upload a new photo',
-  chat: 'send a message to Fortress chat AI',
+  chat: 'reach cloud Fortress chat AI (local answers still work)',
   buy: 'buy a system or pay with EcoCash',
   shop: 'add or sync a shop item',
   pay: 'complete EcoCash payment',
-  vision: 'run Gemini / AI on a drawing',
+  vision: 'reach cloud Gemini (Tesseract OCR still runs on this device)',
   whatsapp: 'send a WhatsApp order',
   updates: 'download app updates',
   live: 'see or share live uploads from other Fortress users',

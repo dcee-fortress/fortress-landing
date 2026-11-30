@@ -198,6 +198,8 @@ const serwist = new Serwist({
         url.pathname.startsWith("/_next/static/") ||
         url.pathname.startsWith("/_next/data/") ||
         url.pathname.startsWith("/icons/") ||
+        url.pathname.startsWith("/tesseract/") ||
+        url.pathname.startsWith("/pdfjs/") ||
         url.pathname === "/favicon.svg" ||
         (request.destination === "script" && url.pathname.startsWith("/_next/")),
       handler: new CacheFirst({

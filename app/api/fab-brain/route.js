@@ -15,6 +15,18 @@ export async function POST(request) {
     return Response.json(result)
   } catch (error) {
     const status = Number(error?.status) || 500
-    return Response.json({ error: error?.message || "Fab brain failed" }, { status })
+    const fallback =
+      Boolean(error?.fallback) ||
+      error?.code === "GOOGLE_UNREACHABLE" ||
+      error?.code === "GEMINI_NOT_CONFIGURED" ||
+      status === 503
+    return Response.json(
+      {
+        error: error?.message || "Fab brain failed",
+        fallback,
+        code: error?.code || (fallback ? "GOOGLE_UNREACHABLE" : undefined),
+      },
+      { status },
+    )
   }
 }

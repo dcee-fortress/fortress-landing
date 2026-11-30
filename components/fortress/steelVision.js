@@ -1002,7 +1002,7 @@ export const extractSteelScheduleWithTesseract = async (
       text = cached.text
       pageCount = cached.pageCount || 2
     } else {
-      const pages = await pdfFirstPagesAsDataUrls(file, { maxPages: 2, signal })
+      const pages = await pdfFirstPagesAsDataUrls(file, { maxPages: 4, signal })
       pageCount = pages.length
       text = await recognizeImagesWithTesseract(pages, { signal })
       await writeCachedPdfOcr(cacheKey, { text, pageCount, source: 'tesseract' })
@@ -1015,7 +1015,7 @@ export const extractSteelScheduleWithTesseract = async (
     const schedule = parseSteelScheduleFromOcrText(text)
     return {
       ...schedule,
-      notes: `${schedule.notes || ''} Offline OCR (Tesseract) — Google unreachable; results computed locally.`.trim(),
+      notes: `${schedule.notes || ''} On-device OCR (Tesseract) — same take-off logic as cloud vision; check quantities against the drawing.`.trim(),
       source: schedule.source || 'schedule_read',
       offline: true,
     }

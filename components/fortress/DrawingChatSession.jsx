@@ -23,7 +23,8 @@ import {
 } from './drawingSession'
 import { looksLikeUserQuestion } from './fabBrain'
 import { safeEvalFormula } from './gateSession'
-import { extractSteelSchedule } from './steelVision'
+import { connectionIsSlow, readOnline } from './offline'
+import { extractSteelSchedule, MAX_VISION_PDF_BYTES } from './steelVision'
 
 const makeMsg = (role, text) => ({
   id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -37,6 +38,23 @@ const isPdfDrawing = (project = {}) => {
   if (kind.includes('pdf')) return true
   const src = String(project.drawing || '')
   return src.startsWith('data:application/pdf') || /\.pdf($|\?)/i.test(project.drawingName || '')
+}
+
+/** Rebuild a File for re-extract when React state only holds a light PDF stub + blob URL. */
+const resolveDrawingFile = async (project, cachedFile = null) => {
+  if (cachedFile instanceof File && cachedFile.size > 0) return cachedFile
+  const preview = project?.drawingPreviewUrl
+  if (preview && String(preview).startsWith('blob:')) {
+    try {
+      const blob = await fetch(preview).then((r) => r.blob())
+      return new File([blob], project.drawingName || 'drawing.pdf', {
+        type: blob.type || 'application/pdf',
+      })
+    } catch {
+      return null
+    }
+  }
+  return null
 }
 
 export default function DrawingChatSession({
@@ -59,6 +77,7 @@ export default function DrawingChatSession({
   jobTypeLabel,
 }) {
   const fileRef = useRef(null)
+  const lastDrawingFileRef = useRef(null)
   const extractAbortRef = useRef(null)
   const [showGeminiHelp, setShowGeminiHelp] = useState(false)
   const [session, setSession] = useState(() => {
@@ -129,15 +148,41 @@ export default function DrawingChatSession({
       reader.readAsDataURL(file)
     })
 
-  const fingerprintFile = async (file) => {
+  const readFileAsArrayBuffer = (file) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result)
+      reader.onerror = () => reject(new Error('Could not read file'))
+      reader.readAsArrayBuffer(file)
+    })
+
+  const arrayBufferToDataUrl = (buffer, mime = 'application/octet-stream') => {
+    const bytes = new Uint8Array(buffer)
+    const chunk = 0x8000
+    let binary = ''
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+    }
+    return `data:${mime};base64,${btoa(binary)}`
+  }
+
+  const fingerprintBuffer = async (buffer, file) => {
     try {
-      const buf = await file.arrayBuffer()
-      const hash = await crypto.subtle.digest('SHA-256', buf)
+      const hash = await crypto.subtle.digest('SHA-256', buffer)
       return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('')
     } catch {
-      return `${file.name}-${file.size}-${file.lastModified}`
+      return `${file?.name || 'file'}-${file?.size || buffer?.byteLength || 0}-${file?.lastModified || Date.now()}`
     }
   }
+
+  const yieldToUi = () =>
+    new Promise((resolve) => {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => setTimeout(resolve, 0))
+      } else {
+        setTimeout(resolve, 0)
+      }
+    })
 
   const clearUploadedDrawing = ({ announce = true } = {}) => {
     try {
@@ -185,11 +230,21 @@ export default function DrawingChatSession({
     dataUrl,
     { corrections = '', drawingName = '', fingerprint = '', drawingFile = null, signal } = {},
   ) => {
-    // Never block on network — Gemini tries first when online; Tesseract runs locally if Google is down.
+    // Gemini when online & not crawling; Tesseract locally when offline, slow, or Gemini is down.
+    const preferLocal =
+      !online || !readOnline() || connectionIsSlow() || String(navigator?.connection?.effectiveType || '').includes('2g')
     patchSession({ busy: true, error: '' })
+    pushMessages(
+      makeMsg(
+        'assistant',
+        preferLocal
+          ? 'Reading the drawing on this device (offline / local OCR)…'
+          : 'Reading the drawing — cloud vision first, with on-device OCR if Gemini is down…',
+      ),
+    )
     try {
       const extracted = await extractSteelSchedule(dataUrl, {
-        provider: online ? 'gemini' : 'tesseract',
+        provider: preferLocal ? 'tesseract' : 'gemini',
         corrections,
         drawingFiles: drawingFile ? [drawingFile] : undefined,
         fingerprint,
@@ -201,11 +256,10 @@ export default function DrawingChatSession({
           makeMsg(
             'assistant',
             extracted?.needsApiKey
-              ? 'Cloud Gemini is not set up (or unreachable). I read this drawing on-device with Tesseract OCR. Open the Gemini key walkthrough to add your API key for sharper cloud vision.'
-              : 'Google was unreachable — I read this drawing on-device with Tesseract OCR. Check quantities against the plan.',
+              ? 'Cloud Gemini is not set up (or unreachable). I read this drawing on-device with Tesseract OCR using the same take-off logic. Add a Gemini key on the server for sharper cloud vision when online.'
+              : 'Google was unreachable — I read this drawing on-device with Tesseract OCR using the same schedule logic. Check quantities against the plan.',
           ),
         )
-        if (extracted?.needsApiKey) openGeminiKeyWalkthrough()
       }
       const nextProject = onApplyExtraction?.(extracted, {
         dataUrl,
@@ -269,18 +323,55 @@ export default function DrawingChatSession({
     patchSession({ busy: true, error: '' })
     pushMessages(makeMsg('user', `Uploaded ${file.name}`))
     try {
-      const dataUrl = await readFileAsDataUrl(file)
-      if (controller.signal.aborted) return
-      const fingerprint = await fingerprintFile(file)
+      if (file.size > MAX_VISION_PDF_BYTES) {
+        throw new Error('This file is larger than 50 MB. Split the PDF or compress the image, then try again.')
+      }
       const kind = file.type.includes('pdf') || /\.pdf$/i.test(file.name) ? 'pdf' : 'image'
-      onUpdateProject?.({
-        drawing: dataUrl,
-        drawingName: file.name,
-        drawingFingerprint: fingerprint,
-        drawingKind: kind,
-        quotePdfHtml: '',
-      })
-      const nextProject = await runExtract(dataUrl, {
+      lastDrawingFileRef.current = file
+      // One buffer read → fingerprint + preview. Avoids double FileReader on large plans.
+      const buffer = await readFileAsArrayBuffer(file)
+      if (controller.signal.aborted) return
+      await yieldToUi()
+      const fingerprint = await fingerprintBuffer(buffer, file)
+      if (controller.signal.aborted) return
+
+      let dataUrl = ''
+      let previewUrl = ''
+      if (kind === 'pdf') {
+        // Keep the File for Gemini chunk upload; only store a light stub in project state
+        // so a 40 MB PDF does not freeze React by living as a base64 string.
+        if (project.drawingPreviewUrl?.startsWith?.('blob:')) {
+          try {
+            URL.revokeObjectURL(project.drawingPreviewUrl)
+          } catch {
+            /* ignore */
+          }
+        }
+        previewUrl = URL.createObjectURL(new Blob([buffer], { type: 'application/pdf' }))
+        dataUrl = 'data:application/pdf;base64,'
+        onUpdateProject?.({
+          drawing: dataUrl,
+          drawingPreviewUrl: previewUrl,
+          drawingName: file.name,
+          drawingFingerprint: fingerprint,
+          drawingKind: kind,
+          quotePdfHtml: '',
+        })
+      } else {
+        const mime = file.type || 'image/jpeg'
+        dataUrl = arrayBufferToDataUrl(buffer, mime)
+        onUpdateProject?.({
+          drawing: dataUrl,
+          drawingPreviewUrl: '',
+          drawingName: file.name,
+          drawingFingerprint: fingerprint,
+          drawingKind: kind,
+          quotePdfHtml: '',
+        })
+      }
+
+      await yieldToUi()
+      const nextProject = await runExtract(kind === 'pdf' ? dataUrl : dataUrl, {
         drawingName: file.name,
         fingerprint,
         drawingFile: kind === 'pdf' ? file : null,
@@ -489,7 +580,7 @@ export default function DrawingChatSession({
       pushMessages(makeMsg('assistant', 'Upload a drawing first so I can apply corrections.'))
       return
     }
-    if (onNeedOnline?.('vision')) return
+    // Corrections run locally with Tesseract when offline / Gemini is down — do not block.
 
     // Lightweight local weight/price hints without full re-extract when possible
     const lower = text.toLowerCase()
@@ -516,10 +607,15 @@ export default function DrawingChatSession({
     const controller = new AbortController()
     extractAbortRef.current = controller
     patchSession({ busy: true })
+    const drawingFile = isPdfDrawing(project)
+      ? await resolveDrawingFile(project, lastDrawingFileRef.current)
+      : null
+    if (drawingFile) lastDrawingFileRef.current = drawingFile
     const nextProject = await runExtract(project.drawing, {
       corrections: text,
       drawingName: project.drawingName,
       fingerprint: project.drawingFingerprint,
+      drawingFile,
       signal: controller.signal,
     })
     if (extractAbortRef.current === controller) extractAbortRef.current = null
@@ -630,14 +726,19 @@ export default function DrawingChatSession({
   }
 
   const openDrawing = () => {
-    if (!project.drawing) return
+    if (!project.drawing && !project.drawingPreviewUrl) return
     if (onOpenDrawing) {
       onOpenDrawing()
       return
     }
-    // Fallback: blob/object URL works better than window.open(dataUrl) for large PDFs.
+    // Prefer blob/object URL for large PDFs (avoids opening empty stub data URLs).
     try {
-      const src = project.drawing
+      const src = project.drawingPreviewUrl || project.drawing
+      if (!src) return
+      if (src.startsWith('blob:') || (src.startsWith('data:') && src.length > 64)) {
+        window.open(src, '_blank', 'noopener,noreferrer')
+        return
+      }
       if (src.startsWith('data:')) {
         const a = document.createElement('a')
         a.href = src

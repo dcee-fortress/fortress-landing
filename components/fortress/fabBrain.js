@@ -5,9 +5,16 @@ import { NETWORK_ACTIONS, offlineActionMessage, readOnline } from './offline'
 
 const fabBrainUrl = () => apiUrl('/api/fab-brain')
 
+/**
+ * Cloud Gemini fab-brain. Callers should catch errors and fall back to local
+ * answerDrawingQuestion / formula helpers when Gemini is offline or down.
+ */
 export const askFabBrain = async ({ mode = 'explain', question = '', context = {} } = {}) => {
   if (!readOnline()) {
-    throw new Error(offlineActionMessage(NETWORK_ACTIONS.chat))
+    const err = new Error(offlineActionMessage(NETWORK_ACTIONS.chat))
+    err.code = 'GOOGLE_UNREACHABLE'
+    err.fallback = true
+    throw err
   }
   let response
   try {
@@ -17,10 +24,21 @@ export const askFabBrain = async ({ mode = 'explain', question = '', context = {
       body: JSON.stringify({ mode, question, context }),
     })
   } catch {
-    throw new Error('Could not reach Fortress chat AI. Check internet or your API host (VITE_API_BASE).')
+    const err = new Error(
+      'Cloud Gemini unreachable — use the on-device answer for this question.',
+    )
+    err.code = 'GOOGLE_UNREACHABLE'
+    err.fallback = true
+    throw err
   }
   const payload = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(payload?.error || 'Fab brain failed')
+  if (!response.ok) {
+    const err = new Error(payload?.error || 'Fab brain failed')
+    err.status = response.status
+    err.fallback = Boolean(payload?.fallback) || response.status >= 500
+    err.code = payload?.code || (response.status >= 500 ? 'GOOGLE_UNREACHABLE' : undefined)
+    throw err
+  }
   return payload
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
-import { NETWORK_ACTIONS, offlineActionMessage, readOnline } from './offline'
+import { NETWORK_ACTIONS, connectionIsSlow, offlineActionMessage, readOnline } from './offline'
 import { storage } from './storage'
 import {
   fetchLiveFeed,
@@ -14,6 +14,7 @@ import {
   formatDrawingScript,
   jobTypeFromDrawingType,
   loadMasterTemplate,
+  MAX_VISION_PDF_BYTES,
   mergeScheduleWithExtraction,
   normalizeGateDesign,
   normalizeGateType,
@@ -1658,6 +1659,7 @@ const emptyProject = () => ({
   client: '',
   jobType: '',
   drawing: '',
+  drawingPreviewUrl: '',
   drawingName: '',
   drawingFingerprint: '',
   drawingKind: '',
@@ -1704,16 +1706,61 @@ const saveDrawingTemplates = (rows) => {
   }
 }
 
-const fingerprintFile = async (file) => {
-  const buffer = await file.arrayBuffer()
-  if (window.crypto?.subtle) {
-    const digest = await window.crypto.subtle.digest('SHA-256', buffer)
-    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+const fingerprintBuffer = async (buffer, file) => {
+  try {
+    if (window.crypto?.subtle) {
+      const digest = await window.crypto.subtle.digest('SHA-256', buffer)
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+    }
+  } catch {
+    /* fall through */
   }
   let hash = 0
   const bytes = new Uint8Array(buffer)
   for (let i = 0; i < bytes.length; i += 1) hash = (hash * 31 + bytes[i]) >>> 0
-  return `${file.name}-${file.size}-${hash}`
+  return `${file?.name || 'file'}-${file?.size || buffer?.byteLength || 0}-${hash}`
+}
+
+const fingerprintFile = async (file) => fingerprintBuffer(await file.arrayBuffer(), file)
+
+const arrayBufferToDataUrl = (buffer, mime = 'application/octet-stream') => {
+  const bytes = new Uint8Array(buffer)
+  const chunk = 0x8000
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return `data:${mime};base64,${btoa(binary)}`
+}
+
+const yieldToUi = () =>
+  new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => setTimeout(resolve, 0))
+    } else {
+      setTimeout(resolve, 0)
+    }
+  })
+
+const preferLocalVision = () =>
+  !readOnline() ||
+  connectionIsSlow() ||
+  String(navigator?.connection?.effectiveType || '').includes('2g')
+
+const resolveProjectDrawingFile = async (project, cachedFile = null) => {
+  if (cachedFile instanceof File && cachedFile.size > 0) return cachedFile
+  const preview = project?.drawingPreviewUrl
+  if (preview && String(preview).startsWith('blob:')) {
+    try {
+      const blob = await fetch(preview).then((r) => r.blob())
+      return new File([blob], project.drawingName || 'drawing.pdf', {
+        type: blob.type || 'application/pdf',
+      })
+    } catch {
+      return null
+    }
+  }
+  return null
 }
 
 const findDrawingTemplate = (fingerprint) =>
@@ -3026,6 +3073,7 @@ function FabricationCalculator({
   const [aiBusy, setAiBusy] = useState(false)
   const [master, setMaster] = useState(() => loadMasterTemplate())
   const [online, setOnline] = useState(true)
+  const drawingFileRef = useRef(null)
   const [freemiumNote, setFreemiumNote] = useState('')
   /** Kept so a job already started in this session can finish its steps. */
   const [freemiumConsumedForProject, setFreemiumConsumedForProject] = useState(false)
@@ -3369,17 +3417,32 @@ function FabricationCalculator({
       setNote('Upload a drawing first.')
       return
     }
-    if (needOnline(NETWORK_ACTIONS.vision)) return
+    const localFirst = preferLocalVision()
     setAiBusy(true)
     setNote('')
-    setDrawingNote('Updating take-off from your objections…')
+    setDrawingNote(
+      localFirst
+        ? 'Updating take-off on this device (local OCR)…'
+        : 'Updating take-off — cloud vision first, Tesseract if Gemini is down…',
+    )
     try {
+      const drawingFile =
+        project.drawingKind === 'pdf'
+          ? await resolveProjectDrawingFile(project, drawingFileRef.current)
+          : null
+      if (drawingFile) drawingFileRef.current = drawingFile
       const extracted = await extractSteelSchedule(project.drawing, {
-        provider: 'gemini',
+        provider: localFirst ? 'tesseract' : 'gemini',
         corrections: text,
+        drawingFiles: drawingFile ? [drawingFile] : undefined,
+        fingerprint: project.drawingFingerprint,
       })
       applyVisionExtraction(extracted, { ...project, confirmNotes: text, schedule: [] }, { deferMeta: true })
-      setDrawingNote('Take-off updated from your objections. Review the script, then Confirm.')
+      setDrawingNote(
+        extracted?.offline
+          ? 'Take-off updated with on-device OCR. Review the script, then Confirm.'
+          : 'Take-off updated from your objections. Review the script, then Confirm.',
+      )
     } catch (error) {
       setDrawingNote(error?.message || 'Could not update from objections.')
     } finally {
@@ -3485,11 +3548,16 @@ function FabricationCalculator({
   }
 
   const openDrawing = () => {
-    if (!project.drawing) return
+    const src = project.drawingPreviewUrl || project.drawing
+    if (!src) return
     setDrawingViewer({
-      src: project.drawing,
+      src,
       name: project.drawingName || 'Drawing',
-      kind: project.drawingKind || (project.drawing.startsWith('data:application/pdf') ? 'pdf' : 'image'),
+      kind:
+        project.drawingKind ||
+        (String(src).startsWith('blob:') || String(src).startsWith('data:application/pdf')
+          ? 'pdf'
+          : 'image'),
     })
   }
 
@@ -3635,9 +3703,32 @@ function FabricationCalculator({
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
-    const fingerprint = await fingerprintFile(file)
-    const dataUrl = await readFileAsDataUrl(file)
-    const kind = file.type.includes('pdf') ? 'pdf' : 'image'
+    if (file.size > MAX_VISION_PDF_BYTES) {
+      setDrawingNote('This file is larger than 50 MB. Split the PDF or compress the image, then try again.')
+      return
+    }
+    const kind = file.type.includes('pdf') || /\.pdf$/i.test(file.name) ? 'pdf' : 'image'
+    drawingFileRef.current = file
+    const buffer = await file.arrayBuffer()
+    await yieldToUi()
+    const fingerprint = await fingerprintBuffer(buffer, file)
+    await yieldToUi()
+    let dataUrl = ''
+    let drawingPreviewUrl = ''
+    if (kind === 'pdf') {
+      // Avoid stuffing a multi‑MB PDF into React state as base64 (tab blackout).
+      if (project.drawingPreviewUrl?.startsWith?.('blob:')) {
+        try {
+          URL.revokeObjectURL(project.drawingPreviewUrl)
+        } catch {
+          /* ignore */
+        }
+      }
+      drawingPreviewUrl = URL.createObjectURL(new Blob([buffer], { type: 'application/pdf' }))
+      dataUrl = 'data:application/pdf;base64,'
+    } else {
+      dataUrl = arrayBufferToDataUrl(buffer, file.type || 'image/jpeg')
+    }
     // Exact same file only — a new staircase must not inherit a workshop template.
     const remembered = findSimilarDrawingTemplate(fingerprint)
 
@@ -3648,6 +3739,7 @@ function FabricationCalculator({
     ) {
       const restored = {
         drawing: dataUrl,
+        drawingPreviewUrl,
         drawingName: file.name,
         drawingFingerprint: fingerprint,
         drawingKind: kind,
@@ -3692,6 +3784,7 @@ function FabricationCalculator({
       const restoredGate = { ...emptyDrawingDraft(), ...(remembered.gate || {}) }
       const restored = {
         drawing: dataUrl,
+        drawingPreviewUrl,
         drawingName: file.name,
         drawingFingerprint: fingerprint,
         drawingKind: kind,
@@ -3717,6 +3810,7 @@ function FabricationCalculator({
     const base = {
       ...project,
       drawing: dataUrl,
+      drawingPreviewUrl,
       drawingName: file.name,
       drawingFingerprint: fingerprint,
       drawingKind: kind,
@@ -3736,13 +3830,13 @@ function FabricationCalculator({
     setProject(base)
     setObjections('')
 
-    const onlineNow = readOnline()
-    const provider = onlineNow ? 'gemini' : 'tesseract'
+    const localFirst = preferLocalVision()
+    const provider = localFirst ? 'tesseract' : 'gemini'
     setAiBusy(true)
     setDrawingNote(
-      onlineNow
-        ? 'Reading plan… Gemini first; Tesseract on this device if Google is down…'
-        : 'Offline OCR reading drawing on this phone with Tesseract…',
+      localFirst
+        ? 'Reading plan on this device with Tesseract OCR…'
+        : 'Reading plan… Gemini first; Tesseract on this device if Google is down…',
     )
     try {
       const extracted = await extractSteelSchedule(dataUrl, {
@@ -3753,10 +3847,10 @@ function FabricationCalculator({
       applyVisionExtraction(extracted, base)
       if (extracted?.needsApiKey) {
         setDrawingNote(
-          'Tesseract OCR finished locally. Add GEMINI_API_KEY (Google AI Studio) for sharper cloud vision.',
+          'Tesseract OCR finished locally with the same take-off logic. Cloud Gemini key will refresh automatically when configured on the server.',
         )
       } else if (extracted?.offline) {
-        setDrawingNote('Google was unreachable — Tesseract OCR finished on this device. Check quantities.')
+        setDrawingNote('On-device OCR finished (Gemini unreachable). Check quantities against the plan.')
       }
     } catch (error) {
       setDrawingNote(
@@ -3771,12 +3865,24 @@ function FabricationCalculator({
 
   const runAiReadAgain = async () => {
     if (!project.drawing) return
+    const localFirst = preferLocalVision()
     setAiBusy(true)
-    setDrawingNote('Reading plan again… Gemini first, Tesseract if Google is down…')
+    setDrawingNote(
+      localFirst
+        ? 'Reading plan again on this device…'
+        : 'Reading plan again… Gemini first, Tesseract if Google is down…',
+    )
     try {
+      const drawingFile =
+        project.drawingKind === 'pdf'
+          ? await resolveProjectDrawingFile(project, drawingFileRef.current)
+          : null
+      if (drawingFile) drawingFileRef.current = drawingFile
       const extracted = await extractSteelSchedule(project.drawing, {
-        provider: readOnline() ? 'gemini' : 'tesseract',
+        provider: localFirst ? 'tesseract' : 'gemini',
         corrections: objections.trim(),
+        drawingFiles: drawingFile ? [drawingFile] : undefined,
+        fingerprint: project.drawingFingerprint,
       })
       applyVisionExtraction(extracted, { ...project, schedule: [] }, { deferMeta: true })
     } catch (error) {
@@ -3923,8 +4029,8 @@ function FabricationCalculator({
 
       {!online ? (
         <p className="fab-offline-banner" role="status">
-          Offline — open saved projects, drawings, and photos from this device. Live uploads from other users, new uploads,
-          Fortress chat AI, Gemini, WhatsApp, EcoCash, and app updates need internet data.
+          Offline — calculator, saved quotes, and drawing uploads still work with on-device OCR (Tesseract). Live feeds,
+          WhatsApp, EcoCash, and app updates need internet data.
         </p>
       ) : null}
 
@@ -4118,6 +4224,7 @@ function FabricationCalculator({
             const base = {
               ...project,
               drawing: dataUrl,
+              drawingPreviewUrl: project.drawingPreviewUrl || '',
               drawingName: meta.drawingName || project.drawingName,
               drawingFingerprint: meta.fingerprint || project.drawingFingerprint,
               drawingKind: kindFromData || project.drawingKind || 'image',
@@ -5305,7 +5412,7 @@ function FabricationCalculator({
         <main className="fab-home">
           <section className="fab-section">
             <h1>Documents</h1>
-            <p className="fab-note">Finished quotations open offline. Uploading a new drawing still needs data.</p>
+            <p className="fab-note">Finished quotations and new drawing uploads both work offline (on-device OCR).</p>
             {projects.length ? (
               <div className="fab-saved">
                 {projects.map((item) => (
@@ -5368,7 +5475,7 @@ function FabricationCalculator({
               <p className="empty-note">No saved projects yet.</p>
             )}
             <h2>Remembered drawing formulas</h2>
-            <p className="fab-note">Saved drawings and formulas open offline. A new upload needs internet.</p>
+            <p className="fab-note">Saved drawings and formulas open offline. New uploads use on-device OCR when offline.</p>
             {loadDrawingTemplates().length ? (
               <div className="fab-saved">
                 {loadDrawingTemplates().map((item) => (
