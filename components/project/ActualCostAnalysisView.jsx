@@ -22,10 +22,11 @@ import {
   RATE_BUILD_UP_COLUMNS,
   RATE_BUILD_UP_TEXT_KEYS,
   RATE_COLUMN_KEYS,
+  rateBuildUpRowsFillScore,
+  readActualCostAnalysisRows,
   resolveActualCostAnalysisRow,
   resolveGrandTotalRow,
   saveActualCostAnalysisRows,
-  stripRateFieldsFromRow,
   syncBoqRatesFromBuildUp,
 } from "@/lib/actualCostAnalysis"
 import {
@@ -126,8 +127,12 @@ function shouldShowColumn(row, columnKey, rows) {
   }
 
   if (inPlantMode) {
-    // Main activity row: description + plant name (+) + cost fields (incl. unit price); rates on Grand total.
-    return columnKey === "plantName" || PLANT_COST_COLUMN_KEYS.has(columnKey)
+    // Keep entered rate/production cells visible on the main row as well as Grand total.
+    return (
+      columnKey === "plantName" ||
+      PLANT_COST_COLUMN_KEYS.has(columnKey) ||
+      RATE_COLUMN_KEYS.has(columnKey)
+    )
   }
 
   return true
@@ -174,23 +179,51 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     return () => {
       document.body.style.overflow = previousOverflow
       document.documentElement.style.overflow = previousHtmlOverflow
+      // Flush pending saves — never drop the last edit on close.
       window.clearTimeout(persistTimerRef.current)
       window.clearTimeout(syncBoqTimerRef.current)
+      if (rowsRef.current?.length) {
+        flushPersist(rowsRef.current, { syncBoq: true, remember: true })
+      }
     }
-  }, [])
+  }, [flushPersist])
+
+  useEffect(() => {
+    const flush = () => {
+      if (!rowsRef.current?.length) return
+      flushPersist(rowsRef.current, { syncBoq: true, remember: true })
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flush()
+    }
+    window.addEventListener("pagehide", flush)
+    window.addEventListener("beforeunload", flush)
+    document.addEventListener("visibilitychange", onVisibility)
+    return () => {
+      flush()
+      window.removeEventListener("pagehide", flush)
+      window.removeEventListener("beforeunload", flush)
+      document.removeEventListener("visibilitychange", onVisibility)
+    }
+  }, [flushPersist])
 
   useEffect(() => {
     clearUndo()
     const load = ({ fromBoq = false } = {}) => {
+      const stored = readActualCostAnalysisRows(projectId)
       if (listBoqAnalysisItems(projectId).length === 0) {
-        setRows([])
+        // Keep any saved build-up rows — never wipe entered data when BOQ is empty.
+        setRows(stored)
         return
       }
       // Prefer in-memory rows when BOQ changes so typed cells are not wiped mid-edit.
-      const current = fromBoq && rowsRef.current.length > 0 ? rowsRef.current : undefined
+      const current = fromBoq && rowsRef.current.length > 0 ? rowsRef.current : stored
       const merged = mergeActualCostAnalysisWithBoq(projectId, current)
       setRows(merged)
-      saveActualCostAnalysisRows(projectId, merged, { remember: false, syncBoq: false })
+      // Only rewrite storage when merge is at least as rich — never shrink filled cells on open.
+      if (rateBuildUpRowsFillScore(merged) >= rateBuildUpRowsFillScore(stored)) {
+        saveActualCostAnalysisRows(projectId, merged, { remember: false, syncBoq: false })
+      }
     }
 
     load({ fromBoq: false })
@@ -396,9 +429,10 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
 
     if (!alreadyHasGrand) {
       const liveParent = next[parentIndex]
+      // Copy rates onto Grand total but keep main-row values as backup — never delete entered data.
       const grand = createGrandTotalRow(liveParent)
       next[parentIndex] = {
-        ...stripRateFieldsFromRow(liveParent),
+        ...liveParent,
         unit: String(liveParent.unit ?? "").trim(),
       }
       let grandAt = parentIndex + 1
