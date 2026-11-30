@@ -143,6 +143,8 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [contextMenu, setContextMenu] = useState(null)
   const [tableEpoch, setTableEpoch] = useState(0)
+  const [savedMessage, setSavedMessage] = useState("")
+  const [saving, setSaving] = useState(false)
   const { canUndo, trackBeforeChange, endEditSession, undo, clear: clearUndo } = useEntryUndo()
   const exitHref = getRateAnalysisHubHref(projectId)
   const persistTimerRef = useRef(0)
@@ -160,6 +162,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   }, [projectId])
 
   const persistRows = useCallback((next, { immediate = false } = {}) => {
+    setSavedMessage("")
     window.clearTimeout(persistTimerRef.current)
     if (immediate) {
       flushPersist(next, { syncBoq: true, remember: true })
@@ -170,6 +173,32 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       flushPersist(rowsRef.current, { syncBoq: true, remember: true })
     }, 700)
   }, [flushPersist])
+
+  const handleSave = useCallback(async () => {
+    setSaving(true)
+    setSavedMessage("")
+    try {
+      const current = rowsRef.current
+      await saveActualCostAnalysisRows(projectId, current, { remember: true, syncBoq: true })
+      const { saveGroveKey } = await import("@/lib/saveToPostgres")
+      const { ACTUAL_COST_ANALYSIS_STORAGE_KEY } = await import("@/lib/actualCostAnalysis")
+      const { getGroveItem } = await import("@/lib/groveClientStore")
+      const raw = getGroveItem(ACTUAL_COST_ANALYSIS_STORAGE_KEY)
+      await saveGroveKey(ACTUAL_COST_ANALYSIS_STORAGE_KEY, raw ?? JSON.stringify({}), {
+        awaitFlush: true,
+        replace: true,
+      })
+      setSavedMessage("Saved — Rate build up kept on this device and synced live.")
+    } catch (error) {
+      setSavedMessage(
+        error instanceof Error
+          ? `Saved on this device. Live sync pending: ${error.message}`
+          : "Saved on this device. Live sync will retry."
+      )
+    } finally {
+      setSaving(false)
+    }
+  }, [projectId])
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow
@@ -822,6 +851,16 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
                   Copy / paste
                 </button>
                 <EntryUndoButton canUndo={canUndo} onUndo={handleUndo} />
+                <button
+                  type="button"
+                  onClick={() => void handleSave()}
+                  disabled={saving}
+                  title="Save Rate build up to this device and live sync"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-900 bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-60"
+                >
+                  <Icon name="save" size={15} />
+                  {saving ? "Saving…" : "Save"}
+                </button>
                 <ExportPdfButton
                   className="z-[60]"
                   onClick={() => void exportToPdf("download")}
@@ -837,6 +876,9 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
             )}
             {exitControl}
           </div>
+          {savedMessage ? (
+            <p className="basis-full text-sm font-medium text-emerald-700">{savedMessage}</p>
+          ) : null}
         </header>
 
         <div className="min-h-0 flex-1 overflow-auto overscroll-contain px-3 py-3 sm:px-5 sm:py-4">
