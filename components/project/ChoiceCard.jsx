@@ -11,6 +11,8 @@ export default function ChoiceCard({
   className = "",
   hoverText = "",
   prefetch = true,
+  /** Full document navigation — avoids stuck soft-nav / stale SW RSC on live. */
+  hardNav = false,
 }) {
   const content = (
     <>
@@ -36,6 +38,31 @@ export default function ChoiceCard({
       <button type="button" onClick={onClick} className={`app-choice-card text-left ${className}`.trim()}>
         {content}
       </button>
+    )
+  }
+
+  if (hardNav) {
+    return (
+      <a
+        href={href}
+        className={`app-choice-card ${className}`.trim()}
+        onClick={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.shiftKey
+          ) {
+            return
+          }
+          event.preventDefault()
+          window.location.assign(href)
+        }}
+      >
+        {content}
+      </a>
     )
   }
 

@@ -41,6 +41,7 @@ export default function QsSchedulesView({ projectId, projectName }) {
             title={item.label}
             description={item.description}
             prefetch={false}
+            hardNav
           />
         ))}
       </div>

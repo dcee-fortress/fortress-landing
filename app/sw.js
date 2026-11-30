@@ -1,10 +1,18 @@
 import { defaultCache } from "@serwist/next/worker"
 import { Serwist, CacheFirst, ExpirationPlugin } from "serwist"
 
-const PAGE_CACHE = "rodcroft-pages"
-const STATIC_CACHE = "rodcroft-static"
-const RSC_CACHE = "rodcroft-rsc"
+const PAGE_CACHE = "rodcroft-pages-v3"
+const STATIC_CACHE = "rodcroft-static-v3"
+const RSC_CACHE = "rodcroft-rsc-v3"
 const START_URL = "/project/p-1789313935790"
+const LEGACY_CACHES = [
+  "rodcroft-pages",
+  "rodcroft-static",
+  "rodcroft-rsc",
+  "rodcroft-pages-v2",
+  "rodcroft-static-v2",
+  "rodcroft-rsc-v2",
+]
 
 function isRscRequest(request) {
   if (!request) return false
@@ -211,6 +219,18 @@ const serwist = new Serwist({
       },
     ],
   },
+})
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches.keys().then((names) =>
+      Promise.all(
+        names
+          .filter((name) => LEGACY_CACHES.includes(name))
+          .map((name) => caches.delete(name))
+      )
+    )
+  )
 })
 
 serwist.addEventListeners()

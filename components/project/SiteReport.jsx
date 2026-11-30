@@ -7,6 +7,7 @@ import Icon from "@/components/icon/icon"
 import RichTextEditor, { countPlainText } from "@/components/project/RichTextEditor"
 import WorkingHoursWeatherCard from "@/components/project/WorkingHoursWeatherCard"
 import { useProjectData } from "@/components/project/ProjectDataProvider"
+import { useHasHydrated } from "@/hooks/useHasHydrated"
 import { formatDayLabelFromId } from "@/lib/progressReportGenerator"
 import { getSiteReportsPeriodHref } from "@/lib/projectRoutes"
 import {
@@ -26,9 +27,11 @@ function reportHeading(period, file) {
 
 export default function SiteReport({ projectName, projectId, period, file }) {
   const { getDaySummary, getWeekSummary, getMonthSummary, version } = useProjectData()
+  const hasHydrated = useHasHydrated()
   const fileId = file?.id
   const [notes, setNotes] = useState("")
   const [notesReady, setNotesReady] = useState(false)
+  const [storeTick, setStoreTick] = useState(0)
   const [isExportingPdf, setIsExportingPdf] = useState(false)
   const saveTimer = useRef(null)
 
@@ -49,24 +52,50 @@ export default function SiteReport({ projectName, projectId, period, file }) {
   }, [])
 
   useEffect(() => {
+    const bump = () => setStoreTick((current) => current + 1)
+    window.addEventListener("grove-shared-storage-change", bump)
+    window.addEventListener("grove-offline-sync", bump)
+    return () => {
+      window.removeEventListener("grove-shared-storage-change", bump)
+      window.removeEventListener("grove-offline-sync", bump)
+    }
+  }, [])
+
+  useEffect(() => {
     return () => {
       if (saveTimer.current) clearTimeout(saveTimer.current)
     }
   }, [])
 
   const summary = useMemo(() => {
-    if (!fileId) return null
+    if (!fileId || !hasHydrated) return null
+    void version
+    void storeTick
     if (period === "weekly") return getWeekSummary(fileId)
     if (period === "monthly") return getMonthSummary(fileId)
     return getDaySummary(fileId)
-  }, [fileId, getDaySummary, getMonthSummary, getWeekSummary, period, version])
+  }, [
+    fileId,
+    getDaySummary,
+    getMonthSummary,
+    getWeekSummary,
+    hasHydrated,
+    period,
+    storeTick,
+    version,
+  ])
 
-  const generated = useMemo(
-    () => (notesReady ? buildSiteReportBody(projectId, period, fileId, summary) : ""),
-    [fileId, notesReady, period, projectId, summary]
-  )
+  const generated = useMemo(() => {
+    if (!notesReady || !hasHydrated || !fileId) return ""
+    void version
+    void storeTick
+    return buildSiteReportBody(projectId, period, fileId, summary)
+  }, [fileId, hasHydrated, notesReady, period, projectId, storeTick, summary, version])
 
   const documentHtml = notesReady ? composeSiteReportDocument(generated, notes) : ""
+  const editorKey = `${projectId}-${period}-${fileId}-body-${generated.length}-${(
+    generated.match(/<td/g) || []
+  ).length}-${storeTick}-${version}`
 
   const handleChange = (html) => {
     const nextNotes = extractSiteReportNotes(html)
@@ -112,7 +141,7 @@ export default function SiteReport({ projectName, projectId, period, file }) {
             <Icon name="arrow-left" size={16} />
             Back to {period} site reports
           </Link>
-          {notesReady ? (
+          {notesReady && hasHydrated ? (
             <ExportPdfButton
               label="Export report"
               disabled={isExportingPdf}
@@ -135,7 +164,7 @@ export default function SiteReport({ projectName, projectId, period, file }) {
       <section className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-4 py-3 md:px-6">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">Site report document</h2>
-          {notesReady ? (
+          {notesReady && hasHydrated ? (
             <ExportPdfButton
               label="Export report"
               disabled={isExportingPdf}
@@ -145,9 +174,9 @@ export default function SiteReport({ projectName, projectId, period, file }) {
           ) : null}
         </div>
         <div className="p-4 md:p-6">
-          {notesReady ? (
+          {notesReady && hasHydrated ? (
             <RichTextEditor
-              editorKey={`${projectId}-${period}-${fileId}`}
+              editorKey={editorKey}
               value={documentHtml}
               onChange={handleChange}
               placeholder="Valuations, materials, equipment, fuel, and incidents appear here."

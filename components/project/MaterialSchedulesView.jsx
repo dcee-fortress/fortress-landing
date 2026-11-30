@@ -50,6 +50,7 @@ export default function MaterialSchedulesView({ projectId, projectName }) {
             title={item.title}
             description={item.description}
             prefetch={false}
+            hardNav
           />
         ))}
       </div>
