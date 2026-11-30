@@ -19,7 +19,8 @@ import {
 
 export default function GoodsReceivedEntryPageClient({ projectId, dayId }) {
   const [ensured, setEnsured] = useState(false)
-  const { isReady, syncReady, project, item: file } = useHydratedProjectRoute(
+  const [tick, setTick] = useState(0)
+  const { isReady, syncReady, project } = useHydratedProjectRoute(
     projectId,
     () => getGoodsReceivedDailyFile(projectId, dayId)
   )
@@ -30,24 +31,33 @@ export default function GoodsReceivedEntryPageClient({ projectId, dayId }) {
     void ensureGoodsReceivedAutoDailyFiles(projectId)
       .catch(() => false)
       .finally(() => {
-        if (!cancelled) setEnsured(true)
+        if (!cancelled) {
+          setEnsured(true)
+          setTick((value) => value + 1)
+        }
       })
     return () => {
       cancelled = true
     }
   }, [isReady, projectId, dayId])
 
-  if (!isReady || (!file && !ensured && !syncReady)) {
+  // Resolve from local store on every ensure tick — do not wait on Postgres for the shell.
+  const resolved =
+    isReady && projectId && dayId
+      ? getGoodsReceivedDailyFile(projectId, dayId)
+      : null
+
+  if (!isReady) {
     return <PageLoadingShell />
   }
 
-  const resolved = file || getGoodsReceivedDailyFile(projectId, dayId)
   if (syncReady && ensured && !resolved) {
     notFound()
   }
 
   if (!resolved) {
-    return <PageLoadingShell />
+    // Brief wait while auto day files are written; keep the finance gate from flashing empty.
+    return <PageLoadingShell key={`fuel-entry-wait-${tick}`} />
   }
 
   return (

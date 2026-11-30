@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation"
 
 export default async function Page({ params }) {
-  const { projectId, dayId, weekId, monthId } = await params
-  redirect(`/project/${projectId}/dashboard/fuel-schedule/fuel-on-site/daily`)
+  const { projectId } = await params
+  // Legacy /fuel-schedule/daily → fuel consumed (not fuel-on-site).
+  redirect(`/project/${projectId}/dashboard/fuel-schedule/fuel-received/daily`)
 }

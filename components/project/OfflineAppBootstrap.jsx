@@ -129,6 +129,7 @@ export default function OfflineAppBootstrap() {
           `${root}/dashboard/rate-analysis`,
           `${root}/dashboard/qs-schedules`,
           `${root}/dashboard/fuel-schedule`,
+          `${root}/dashboard/fuel-schedule/fuel-received/daily`,
           `${root}/dashboard/material-schedule`,
         ].forEach((path) => paths.add(path))
       }
@@ -154,8 +155,8 @@ export default function OfflineAppBootstrap() {
         window.addEventListener("online", tryUpdate)
         window.addEventListener("online", prefetchShell)
         if (reg.waiting && readOnline()) tryUpdate()
-        // Prefetch after sync has had time to finish so load is not competing for bandwidth.
-        window.setTimeout(prefetchShell, 8_000)
+        // Warm page cache soon so the next online open matches airplane-mode speed.
+        window.setTimeout(prefetchShell, 2_500)
       })
       .catch(() => {
         /* SW missing until production build generates public/sw.js */

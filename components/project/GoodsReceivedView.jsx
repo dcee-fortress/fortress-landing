@@ -43,8 +43,7 @@ export default function GoodsReceivedView({ projectId, projectName }) {
             icon={item.icon}
             title={item.label}
             description={item.description}
-            prefetch={false}
-            hardNav
+            prefetch
           />
         ))}
       </div>

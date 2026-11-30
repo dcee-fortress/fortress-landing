@@ -1,10 +1,12 @@
 import { defaultCache } from "@serwist/next/worker"
 import { Serwist, CacheFirst, ExpirationPlugin } from "serwist"
 
-const PAGE_CACHE = "rodcroft-pages-v4"
-const STATIC_CACHE = "rodcroft-static-v4"
-const RSC_CACHE = "rodcroft-rsc-v4"
+const PAGE_CACHE = "rodcroft-pages-v5"
+const STATIC_CACHE = "rodcroft-static-v5"
+const RSC_CACHE = "rodcroft-rsc-v5"
 const START_URL = "/project/p-1789313935790"
+/** When no cache exists, wait this long for network before falling through. */
+const NETWORK_TIMEOUT_MS = 1200
 const LEGACY_CACHES = [
   "rodcroft-pages",
   "rodcroft-static",
@@ -15,6 +17,9 @@ const LEGACY_CACHES = [
   "rodcroft-pages-v3",
   "rodcroft-static-v3",
   "rodcroft-rsc-v3",
+  "rodcroft-pages-v4",
+  "rodcroft-static-v4",
+  "rodcroft-rsc-v4",
 ]
 
 function isRscRequest(request) {
@@ -34,6 +39,10 @@ function documentUrlFromRequest(request) {
   url.searchParams.delete("_rsc")
   url.hash = ""
   return url
+}
+
+function isDeviceOffline() {
+  return typeof navigator !== "undefined" && navigator.onLine === false
 }
 
 /**
@@ -90,7 +99,7 @@ async function putPageCache(pathKey, absoluteHref, response) {
 }
 
 async function cacheDocumentHtml(request) {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return
+  if (isDeviceOffline()) return
   try {
     const url = documentUrlFromRequest(request)
     const response = await fetch(url.href, {
@@ -104,18 +113,41 @@ async function cacheDocumentHtml(request) {
   }
 }
 
+function fetchWithTimeout(request, timeoutMs = NETWORK_TIMEOUT_MS) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer))
+}
+
+async function revalidateNavigation(request, pathKey, absoluteHref) {
+  try {
+    const response = await fetch(request)
+    if (response.ok) await putPageCache(pathKey, absoluteHref, response.clone())
+    return response
+  } catch {
+    return null
+  }
+}
+
 /**
- * Online: network-first so fuel-schedule / QS routes always open the live page.
- * Offline: exact cached page only (never a wrong sibling route).
+ * Online + offline: serve exact cached HTML immediately, revalidate in background.
+ * First visit (no cache): short network budget, then offline shell.
+ * Never substitute a sibling QS route for a missing path.
  */
 async function handleNavigationRequest({ request, event }) {
   const url = new URL(request.url)
   const pathKey = url.pathname + url.search
-  const offline = typeof navigator !== "undefined" && navigator.onLine === false
+  const offline = isDeviceOffline()
+
+  const cached = await matchCachedPage(pathKey)
+  if (cached) {
+    if (!offline) {
+      event?.waitUntil?.(revalidateNavigation(request, pathKey, url.href))
+    }
+    return cached
+  }
 
   if (offline) {
-    const cached = await matchCachedPage(pathKey)
-    if (cached) return cached
     const shell = await matchOfflineShellFallback(pathKey)
     if (shell) return shell
     return new Response("Opening Rodcroft…", {
@@ -125,31 +157,60 @@ async function handleNavigationRequest({ request, event }) {
   }
 
   try {
-    const response = await fetch(request)
+    const response = await fetchWithTimeout(request)
     if (response.ok) {
       event?.waitUntil?.(putPageCache(pathKey, url.href, response.clone()))
     }
     return response
   } catch {
-    const cached = await matchCachedPage(pathKey)
-    if (cached) return cached
-    const shell = await matchOfflineShellFallback(pathKey)
-    if (shell) return shell
-    return new Response("Opening Rodcroft…", {
-      status: 200,
-      headers: { "Content-Type": "text/html; charset=utf-8" },
-    })
+    try {
+      const response = await fetch(request)
+      if (response.ok) {
+        event?.waitUntil?.(putPageCache(pathKey, url.href, response.clone()))
+      }
+      return response
+    } catch {
+      const shell = await matchOfflineShellFallback(pathKey)
+      if (shell) return shell
+      return new Response("Opening Rodcroft…", {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      })
+    }
   }
 }
 
-/** Soft navigations must not reuse stale RSC after a deploy — that blanks fuel schedule. */
+/**
+ * Soft navigations: stale-while-revalidate so online opens feel like airplane mode.
+ * Background revalidate keeps fuel schedule / entry pages current after deploy.
+ */
 async function handleRscRequest({ request, event }) {
-  const offline = typeof navigator !== "undefined" && navigator.onLine === false
+  const offline = isDeviceOffline()
   const cache = await caches.open(RSC_CACHE)
+  const cached = await cache.match(request, { ignoreSearch: false })
+
+  if (cached) {
+    if (!offline) {
+      event?.waitUntil?.(
+        (async () => {
+          try {
+            const response = await fetch(request)
+            if (response.ok) {
+              await Promise.all([
+                cache.put(request, response.clone()).catch(() => {}),
+                cacheDocumentHtml(request),
+              ])
+            }
+          } catch {
+            /* keep stale */
+          }
+        })()
+      )
+    }
+    return cached
+  }
 
   if (offline) {
-    const cached = await cache.match(request, { ignoreSearch: false })
-    if (cached) return cached
     return new Response("", {
       status: 503,
       statusText: "Offline",
@@ -158,7 +219,7 @@ async function handleRscRequest({ request, event }) {
   }
 
   try {
-    const response = await fetch(request)
+    const response = await fetchWithTimeout(request)
     if (response.ok) {
       event?.waitUntil?.(
         Promise.all([
@@ -169,13 +230,24 @@ async function handleRscRequest({ request, event }) {
     }
     return response
   } catch {
-    const cached = await cache.match(request, { ignoreSearch: false })
-    if (cached) return cached
-    return new Response("", {
-      status: 503,
-      statusText: "Offline",
-      headers: { "Cache-Control": "no-store" },
-    })
+    try {
+      const response = await fetch(request)
+      if (response.ok) {
+        event?.waitUntil?.(
+          Promise.all([
+            cache.put(request, response.clone()).catch(() => {}),
+            cacheDocumentHtml(request),
+          ])
+        )
+      }
+      return response
+    } catch {
+      return new Response("", {
+        status: 503,
+        statusText: "Offline",
+        headers: { "Cache-Control": "no-store" },
+      })
+    }
   }
 }
 
