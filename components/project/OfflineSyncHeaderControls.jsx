@@ -34,6 +34,11 @@ export default function OfflineSyncHeaderControls() {
     const onAny = () => refreshPending()
     const onStatus = (event) => {
       const state = event?.detail?.state
+      // Background/silent sync must not lock the Sync button or feel like a hang.
+      if (event?.detail?.silent === true) {
+        if (state === "synced" || state === "offline") refreshPending()
+        return
+      }
       setSyncing(state === "syncing")
       refreshPending()
     }
@@ -56,7 +61,7 @@ export default function OfflineSyncHeaderControls() {
     const watchdog = window.setTimeout(() => {
       setSyncing(false)
       refreshPending()
-    }, 22_000)
+    }, 12_000)
     try {
       await manualRefreshSync()
     } finally {

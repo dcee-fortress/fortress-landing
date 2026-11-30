@@ -112,7 +112,7 @@ export default function OfflineAppBootstrap() {
 
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange)
 
-    /** Warm the page cache while online so airplane-mode hops stay instant. */
+    /** Warm a small shell cache after sync settles — avoid flooding the network on load. */
     const prefetchShell = () => {
       if (!readOnline() || cancelled) return
       const paths = new Set([
@@ -125,33 +125,17 @@ export default function OfflineAppBootstrap() {
         const root = match[1]
         ;[
           root,
-          `${root}/dashboard/daily-value`,
-          `${root}/dashboard/weekly-value`,
-          `${root}/dashboard/monthly-value`,
-          `${root}/dashboard/project-to-date`,
-          `${root}/dashboard/rate-analysis`,
-          `${root}/dashboard/rate-analysis/actual-cost`,
-          `${root}/dashboard/site-reports/daily`,
-          `${root}/dashboard/site-reports/weekly`,
-          `${root}/dashboard/safety-health/plant-register`,
-          `${root}/dashboard/safety-health`,
-          `${root}/dashboard/qs-schedules`,
           `${root}/dashboard/qs-overview`,
-          `${root}/dashboard/qs-overview/margin-table`,
-          `${root}/dashboard/qs-overview/daily`,
-          `${root}/dashboard/qs-overview/weekly`,
-          `${root}/dashboard/qs-overview/monthly`,
-          `${root}/dashboard/qs-overview/project-to-date`,
+          `${root}/dashboard/rate-analysis`,
+          `${root}/dashboard/qs-schedules`,
           `${root}/dashboard/fuel-schedule`,
           `${root}/dashboard/material-schedule`,
-          `${root}/dashboard/plant-on-site`,
-          "/settings",
         ].forEach((path) => paths.add(path))
       }
       for (const path of paths) {
         void fetch(path, {
           credentials: "same-origin",
-          cache: "reload",
+          cache: "force-cache",
           headers: { Accept: "text/html" },
         }).catch(() => {})
       }
@@ -170,8 +154,8 @@ export default function OfflineAppBootstrap() {
         window.addEventListener("online", tryUpdate)
         window.addEventListener("online", prefetchShell)
         if (reg.waiting && readOnline()) tryUpdate()
-        // Prefetch after first paint so installable offline shell fills quietly.
-        window.setTimeout(prefetchShell, 2500)
+        // Prefetch after sync has had time to finish so load is not competing for bandwidth.
+        window.setTimeout(prefetchShell, 8_000)
       })
       .catch(() => {
         /* SW missing until production build generates public/sw.js */

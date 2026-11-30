@@ -61,29 +61,78 @@ export default function QsOverviewDashboardView({
     return getGoodsReceivedDashboardLinesForDayIds(projectId, dayIds, { combineSimilar: true })
   }, [projectId, version, hasHydrated])
 
-  const exportMarginPdf = async (mode = "download") => {
-    const { exportTablePdf } = await import("@/lib/tableExport")
-    await exportTablePdf({
-      title: `QS margin table · ${periodLabel}`,
+  const exportOverviewPdf = async (mode = "download") => {
+    const { exportMultiSectionPdf } = await import("@/lib/tableExport")
+    const { formatMaterialAmount, formatMaterialUnitPriceAmount } = await import(
+      "@/lib/plantCostCalculations"
+    )
+
+    const fuelColumns = GOODS_RECEIVED_DASHBOARD_COLUMNS.map((column) => ({
+      ...column,
+      kind:
+        column.key === "totalCost"
+          ? "money"
+          : column.key === "quantity"
+            ? "number"
+            : "text",
+      total: column.key === "quantity" || column.key === "totalCost",
+    }))
+
+    await exportMultiSectionPdf({
+      title: `QS overview · ${periodLabel}`,
       projectName,
-      filename: `qs-margin-${period}`,
-      columns: QS_OVERVIEW_COLUMNS.map((column) => ({
-        key: column.key,
-        label: column.label,
-        align: column.align,
-        kind: "text",
-        total: false,
-      })),
-      rows: rows.map((row) =>
-        Object.fromEntries(
-          QS_OVERVIEW_COLUMNS.map((column) => [
-            column.key,
-            formatQsOverviewCell(column.key, row[column.key]),
-          ])
-        )
-      ),
-      showTotal: false,
+      filename: `qs-overview-${period}`,
       mode,
+      sections: [
+        {
+          title: "QS margin table",
+          showTotal: false,
+          columns: QS_OVERVIEW_COLUMNS.map((column) => ({
+            key: column.key,
+            label: column.label,
+            align: column.align,
+            kind: "text",
+            total: false,
+          })),
+          rows: rows.map((row) =>
+            Object.fromEntries(
+              QS_OVERVIEW_COLUMNS.map((column) => [
+                column.key,
+                formatQsOverviewCell(column.key, row[column.key]),
+              ])
+            )
+          ),
+        },
+        {
+          title: "Material analysis",
+          showTotal: false,
+          columns: MATERIAL_ANALYSIS_COLUMNS.map((column) => ({
+            ...column,
+            kind: "text",
+            total: false,
+          })),
+          rows: materialLines.map((row) => ({
+            ...row,
+            requestedQuantity: formatMaterialAmount(row.requestedQuantity),
+            receivedQuantity: formatMaterialAmount(row.receivedQuantity),
+            materialLeft: formatMaterialAmount(row.materialLeft),
+          })),
+        },
+        {
+          title: "Project to date fuel consumed",
+          showTotal: false,
+          columns: fuelColumns.map((column) => ({
+            ...column,
+            kind: "text",
+            total: false,
+          })),
+          rows: fuelLines.map((row) => ({
+            ...row,
+            quantity: formatMaterialAmount(row.quantity),
+            totalCost: formatMaterialUnitPriceAmount(row.totalCost),
+          })),
+        },
+      ],
     })
   }
 
@@ -115,8 +164,9 @@ export default function QsOverviewDashboardView({
           </p>
         </div>
         <ExportPdfButton
-          onClick={() => void exportMarginPdf("download")}
-          onShareWhatsApp={() => void exportMarginPdf("whatsapp")}
+          className="no-print"
+          onClick={() => void exportOverviewPdf("download")}
+          onShareWhatsApp={() => void exportOverviewPdf("whatsapp")}
         />
       </header>
 
