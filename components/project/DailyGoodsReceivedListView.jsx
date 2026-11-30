@@ -114,12 +114,16 @@ export default function DailyGoodsReceivedListView({ projectId, projectName }) {
   useEffect(() => {
     if (!hasHydrated || !projectId) return undefined
     let cancelled = false
-    setReady(false)
+    // Show the list immediately — never block the page on Postgres / store writes.
+    setReady(true)
     void (async () => {
-      await ensureGoodsReceivedAutoDailyFiles(projectId)
-      if (cancelled) return
-      refresh()
-      setReady(true)
+      try {
+        const changed = await ensureGoodsReceivedAutoDailyFiles(projectId)
+        if (cancelled) return
+        if (changed) refresh()
+      } catch {
+        // Local list still works if background ensure fails.
+      }
     })()
     return () => {
       cancelled = true
@@ -127,10 +131,10 @@ export default function DailyGoodsReceivedListView({ projectId, projectName }) {
   }, [hasHydrated, projectId, refresh])
 
   const dailyFiles = useMemo(() => {
-    if (!hasHydrated || !ready) return []
+    if (!hasHydrated) return []
     void version
     return getGoodsReceivedDailyFiles(projectId)
-  }, [hasHydrated, projectId, ready, version])
+  }, [hasHydrated, projectId, version])
 
   const search = useReportFileSearch(dailyFiles)
 
@@ -300,7 +304,7 @@ export default function DailyGoodsReceivedListView({ projectId, projectName }) {
           </div>
         ) : null}
 
-        {!ready ? (
+        {!hasHydrated ? (
           <p className="px-6 py-8 text-sm text-zinc-500">Loading daily files…</p>
         ) : visibleFiles.length === 0 ? (
           <p className="px-6 py-8 text-sm text-zinc-500">
