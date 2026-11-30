@@ -11,7 +11,7 @@ export default function ChoiceCard({
   className = "",
   hoverText = "",
   prefetch = true,
-  /** Full document navigation — avoids stuck soft-nav / stale SW RSC on live. */
+  /** Full document navigation — plain <a> so the browser always opens the page. */
   hardNav = false,
 }) {
   const content = (
@@ -41,26 +41,10 @@ export default function ChoiceCard({
     )
   }
 
+  // Do not preventDefault — a plain anchor is the most reliable open on live / PWA.
   if (hardNav) {
     return (
-      <a
-        href={href}
-        className={`app-choice-card ${className}`.trim()}
-        onClick={(event) => {
-          if (
-            event.defaultPrevented ||
-            event.button !== 0 ||
-            event.metaKey ||
-            event.altKey ||
-            event.ctrlKey ||
-            event.shiftKey
-          ) {
-            return
-          }
-          event.preventDefault()
-          window.location.assign(href)
-        }}
-      >
+      <a href={href} className={`app-choice-card ${className}`.trim()}>
         {content}
       </a>
     )

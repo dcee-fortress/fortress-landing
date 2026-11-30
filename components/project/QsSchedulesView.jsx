@@ -6,8 +6,15 @@ import Link from "next/link"
 import {
   QS_SCHEDULE_MODULES,
   getDashboardHref,
+  getGoodsReceivedDailyHref,
   getQsEngineeringHref,
 } from "@/lib/projectRoutes"
+
+function scheduleHref(projectId, view) {
+  // Open fuel schedule straight on daily fuel files so entry is one tap away.
+  if (view === "fuel-schedule") return getGoodsReceivedDailyHref(projectId)
+  return getDashboardHref(projectId, view)
+}
 
 export default function QsSchedulesView({ projectId, projectName }) {
   return (
@@ -36,7 +43,7 @@ export default function QsSchedulesView({ projectId, projectName }) {
         {QS_SCHEDULE_MODULES.map((item) => (
           <ChoiceCard
             key={item.view}
-            href={getDashboardHref(projectId, item.view)}
+            href={scheduleHref(projectId, item.view)}
             icon={item.icon}
             title={item.label}
             description={item.description}

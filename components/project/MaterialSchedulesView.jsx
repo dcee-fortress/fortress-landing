@@ -3,16 +3,16 @@
 import ChoiceCard from "@/components/project/ChoiceCard"
 import Icon from "@/components/icon/icon"
 import Link from "next/link"
-import { getGoodsReceivedHref, getQsSchedulesHref } from "@/lib/projectRoutes"
+import { getGoodsReceivedDailyHref, getQsSchedulesHref } from "@/lib/projectRoutes"
 
 const MATERIAL_SCHEDULE_MODULES = [
   {
     key: "received",
-    href: getGoodsReceivedHref,
+    href: getGoodsReceivedDailyHref,
     icon: "fuel",
     title: "Fuel consumed",
     description:
-      "Project to date and daily fuel consumed. Daily files are created automatically from 26 Oct 2026",
+      "Daily fuel consumed files — open a day to view or enter quantities. Created automatically from 26 Oct 2026",
   },
 ]
 

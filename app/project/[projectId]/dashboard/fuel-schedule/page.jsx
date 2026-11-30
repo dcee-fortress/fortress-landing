@@ -1,9 +1,10 @@
-import MaterialSchedulesPageClient from "@/components/project/MaterialSchedulesPageClient"
 import { isActiveProject } from "@/lib/projectList"
-import { notFound } from "next/navigation"
+import { getGoodsReceivedDailyHref } from "@/lib/projectRoutes"
+import { notFound, redirect } from "next/navigation"
 
 export default async function MaterialSchedulesPage({ params }) {
   const { projectId } = await params
   if (!isActiveProject(projectId)) notFound()
-  return <MaterialSchedulesPageClient projectId={projectId} />
+  // Land on daily fuel consumed files so Fuel schedule opens the entry list immediately.
+  redirect(getGoodsReceivedDailyHref(projectId))
 }

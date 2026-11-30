@@ -1,11 +1,15 @@
 "use client"
 
+import { useEffect, useState } from "react"
 import { notFound } from "next/navigation"
 import GoodsReceivedEntryView from "@/components/project/GoodsReceivedEntryView"
 import PageLoadingShell from "@/components/project/PageLoadingShell"
 import RestrictedAreaGate from "@/components/project/RestrictedAreaGate"
 import { useHydratedProjectRoute } from "@/hooks/useHydratedProjectRoute"
-import { getGoodsReceivedDailyFile } from "@/lib/goodsReceived"
+import {
+  ensureGoodsReceivedAutoDailyFiles,
+  getGoodsReceivedDailyFile,
+} from "@/lib/goodsReceived"
 import {
   FINANCE_ENTRY_REMEMBER_KEY,
   isFinanceEntryRemembered,
@@ -14,20 +18,35 @@ import {
 } from "@/lib/financeEntryAuth"
 
 export default function GoodsReceivedEntryPageClient({ projectId, dayId }) {
+  const [ensured, setEnsured] = useState(false)
   const { isReady, syncReady, project, item: file } = useHydratedProjectRoute(
     projectId,
     () => getGoodsReceivedDailyFile(projectId, dayId)
   )
 
-  if (!isReady) {
+  useEffect(() => {
+    if (!isReady || !projectId) return undefined
+    let cancelled = false
+    void ensureGoodsReceivedAutoDailyFiles(projectId)
+      .catch(() => false)
+      .finally(() => {
+        if (!cancelled) setEnsured(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isReady, projectId, dayId])
+
+  if (!isReady || (!file && !ensured && !syncReady)) {
     return <PageLoadingShell />
   }
 
-  if (syncReady && !file) {
+  const resolved = file || getGoodsReceivedDailyFile(projectId, dayId)
+  if (syncReady && ensured && !resolved) {
     notFound()
   }
 
-  if (!file) {
+  if (!resolved) {
     return <PageLoadingShell />
   }
 

@@ -1,9 +1,9 @@
 import { defaultCache } from "@serwist/next/worker"
 import { Serwist, CacheFirst, ExpirationPlugin } from "serwist"
 
-const PAGE_CACHE = "rodcroft-pages-v3"
-const STATIC_CACHE = "rodcroft-static-v3"
-const RSC_CACHE = "rodcroft-rsc-v3"
+const PAGE_CACHE = "rodcroft-pages-v4"
+const STATIC_CACHE = "rodcroft-static-v4"
+const RSC_CACHE = "rodcroft-rsc-v4"
 const START_URL = "/project/p-1789313935790"
 const LEGACY_CACHES = [
   "rodcroft-pages",
@@ -12,6 +12,9 @@ const LEGACY_CACHES = [
   "rodcroft-pages-v2",
   "rodcroft-static-v2",
   "rodcroft-rsc-v2",
+  "rodcroft-pages-v3",
+  "rodcroft-static-v3",
+  "rodcroft-rsc-v3",
 ]
 
 function isRscRequest(request) {
