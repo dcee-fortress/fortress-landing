@@ -20,26 +20,32 @@ export default function QsMarginTableView({ projectId, projectName }) {
           <Icon name="arrow-left" size={16} />
           Back to Head QS Overview
         </Link>
-        <p className="text-sm font-medium uppercase tracking-wide text-zinc-500">QS margins</p>
+        <p className="text-sm font-medium uppercase tracking-wide text-zinc-500">QS overview</p>
         <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 sm:text-3xl">
           {projectName}
         </h1>
         <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Open a period dashboard rolled from valuations entry.
+          Open a period to see the QS margin table, then material analysis and project-to-date fuel
+          consumed on the same page.
         </p>
       </header>
 
-      <div className="app-choice-grid">
-        {QS_OVERVIEW_PERIODS.map((item) => (
-          <ChoiceCard
-            key={item.period}
-            href={getQsOverviewPeriodHref(projectId, item.period)}
-            icon={item.icon}
-            title={item.label}
-            description={item.description}
-          />
-        ))}
-      </div>
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
+          QS margin periods
+        </h2>
+        <div className="app-choice-grid">
+          {QS_OVERVIEW_PERIODS.map((item) => (
+            <ChoiceCard
+              key={item.period}
+              href={getQsOverviewPeriodHref(projectId, item.period)}
+              icon={item.icon}
+              title={item.label}
+              description={item.description}
+            />
+          ))}
+        </div>
+      </section>
     </div>
   )
 }

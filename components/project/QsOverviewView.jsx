@@ -8,10 +8,6 @@ import { useProjectData } from "@/components/project/ProjectDataProvider"
 import { getQsOverviewBackHref, getQsOverviewHref } from "@/lib/qsOverview"
 import { getRateAnalysisHubHref } from "@/lib/rateAnalysis"
 import {
-  getMaterialAnalysisHref,
-  getMaterialSchedulesHref,
-} from "@/lib/projectRoutes"
-import {
   getVariationReviewHref,
   listPendingValuationVariations,
 } from "@/lib/valuationVariations"
@@ -39,8 +35,8 @@ export default function QsOverviewView({ projectId, projectName }) {
           {projectName}
         </h1>
         <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Margins roll from valuations entry after Save (project to date from 13 November). Open QS
-          margins or Rate analysis below.
+          Open QS overview for margin tables, material analysis, and project-to-date fuel consumed.
+          Rate analysis is for BOQ upload and Rate build up.
         </p>
       </header>
 
@@ -69,26 +65,14 @@ export default function QsOverviewView({ projectId, projectName }) {
         <ChoiceCard
           href={`${getQsOverviewHref(projectId)}/margin-table`}
           icon="table"
-          title="QS margins"
-          description="Daily, weekly, monthly, and project-to-date margin dashboards"
+          title="QS overview"
+          description="QS margin table, material analysis, and project-to-date fuel consumed"
         />
         <ChoiceCard
           href={getRateAnalysisHubHref(projectId)}
           icon="chart-bar"
           title="Rate analysis"
           description="Upload a BOQ, then open Rate build up for the rates used here"
-        />
-        <ChoiceCard
-          href={getMaterialAnalysisHref(projectId)}
-          icon="package"
-          title="Material analysis"
-          description="Material analysis rolled from material schedule entries"
-        />
-        <ChoiceCard
-          href={`${getMaterialSchedulesHref(projectId)}/project-to-date`}
-          icon="hard-hat"
-          title="Project to date fuel consumed"
-          description="Cumulative fuel consumed for the whole project"
         />
       </div>
     </div>
