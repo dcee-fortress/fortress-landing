@@ -4,10 +4,15 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import ExportPdfButton from "@/components/project/ExportPdfButton"
 import Icon from "@/components/icon/icon"
+import GoodsReceivedDashboardTable, {
+  GOODS_RECEIVED_DASHBOARD_COLUMNS,
+} from "@/components/project/GoodsReceivedDashboardTable"
 import RichTextEditor, { countPlainText } from "@/components/project/RichTextEditor"
+import TableExportButtons from "@/components/project/TableExportButtons"
 import WorkingHoursWeatherCard from "@/components/project/WorkingHoursWeatherCard"
 import { useProjectData } from "@/components/project/ProjectDataProvider"
 import { useHasHydrated } from "@/hooks/useHasHydrated"
+import { getGoodsReceivedDashboardLinesForDayIds } from "@/lib/goodsReceived"
 import { formatDayLabelFromId } from "@/lib/progressReportGenerator"
 import { getSiteReportsPeriodHref } from "@/lib/projectRoutes"
 import {
@@ -15,6 +20,7 @@ import {
   composeSiteReportDocument,
   exportSiteReportPdf,
   extractSiteReportNotes,
+  getSiteReportDayIds,
   getSiteReportNotes,
   saveSiteReportNotes,
 } from "@/lib/siteReport"
@@ -85,6 +91,14 @@ export default function SiteReport({ projectName, projectId, period, file }) {
     version,
   ])
 
+  const fuelLines = useMemo(() => {
+    if (!hasHydrated || !fileId) return []
+    void version
+    void storeTick
+    const dayIds = getSiteReportDayIds(projectId, period, fileId)
+    return getGoodsReceivedDashboardLinesForDayIds(projectId, dayIds, { combineSimilar: true })
+  }, [fileId, hasHydrated, period, projectId, storeTick, version])
+
   const generated = useMemo(() => {
     if (!notesReady || !hasHydrated || !fileId) return ""
     void version
@@ -95,7 +109,7 @@ export default function SiteReport({ projectName, projectId, period, file }) {
   const documentHtml = notesReady ? composeSiteReportDocument(generated, notes) : ""
   const editorKey = `${projectId}-${period}-${fileId}-body-${generated.length}-${(
     generated.match(/<td/g) || []
-  ).length}-${storeTick}-${version}`
+  ).length}-${fuelLines.length}-${storeTick}-${version}`
 
   const handleChange = (html) => {
     const nextNotes = extractSiteReportNotes(html)
@@ -160,6 +174,29 @@ export default function SiteReport({ projectName, projectId, period, file }) {
       </header>
 
       <WorkingHoursWeatherCard projectName={projectName} reportType={period} reportId={fileId} />
+
+      <section className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-200 px-4 py-3 sm:px-5">
+          <div>
+            <h2 className="text-base font-semibold text-zinc-900">Fuel consumed</h2>
+            <p className="mt-0.5 text-sm text-zinc-500">
+              Live rollup from fuel consumed entries for this {period === "daily" ? "day" : period}.
+              The same figures appear in the site report document below.
+            </p>
+          </div>
+          <TableExportButtons
+            columns={GOODS_RECEIVED_DASHBOARD_COLUMNS}
+            rows={fuelLines}
+            title={`Site report fuel consumed · ${period}`}
+            projectName={projectName}
+            filename={`site-report-fuel-${period}-${fileId || "report"}`}
+          />
+        </div>
+        <GoodsReceivedDashboardTable
+          lines={fuelLines}
+          emptyMessage="No fuel consumed for this period yet. Enter quantities on daily fuel consumed, then reopen this report."
+        />
+      </section>
 
       <section className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-4 py-3 md:px-6">
