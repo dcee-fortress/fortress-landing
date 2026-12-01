@@ -81,10 +81,12 @@ export default function PlantOperatorRegisterTable({ projectId, projectName, mon
     const current = registerRef.current
     const currentAt = Date.parse(current?.updatedAt || "") || 0
     const nextAt = Date.parse(next?.updatedAt || "") || 0
-    // Keep a newer local add; never block a newer shorter list (successful delete).
+    // Keep a newer local edit (especially deletes) — sync must not resurrect clones.
+    if (current?.userEdited && currentAt > nextAt) return
     if (
-      (current?.rows?.length ?? 0) > (next?.rows?.length ?? 0) &&
-      currentAt > nextAt
+      current?.userEdited &&
+      currentAt === nextAt &&
+      (current?.rows?.length ?? 0) <= (next?.rows?.length ?? 0)
     ) {
       return
     }
@@ -95,6 +97,19 @@ export default function PlantOperatorRegisterTable({ projectId, projectName, mon
   useEffect(() => {
     loadRegister()
   }, [loadRegister, version])
+
+  // Once per month open: push the cleaned local register so live matches this device.
+  useEffect(() => {
+    ensurePlantOperatorRegistersExist(projectId)
+    const next = getPlantOperatorRegisterData(projectId, monthId)
+    registerRef.current = next
+    setRegister(next)
+    savePlantOperatorRegisterData(projectId, monthId, {
+      ...next,
+      userEdited: true,
+      updatedAt: new Date().toISOString(),
+    })
+  }, [projectId, monthId])
 
   useEffect(() => {
     return () => window.clearTimeout(saveTimerRef.current)
@@ -204,15 +219,23 @@ export default function PlantOperatorRegisterTable({ projectId, projectName, mon
     editingCountRef.current = 0
     window.clearTimeout(saveTimerRef.current)
     const current = registerRef.current
+    const identityFields = ["supplier", "plant", "plantNumber", "operatorName"]
     const removedRow = (current.rows ?? []).find((row) => row.id === rowId)
     const removedKey =
       removedRow &&
-      ["supplier", "plant", "plantNumber", "operatorName"]
-        .map((field) => String(removedRow?.[field] ?? "").trim().toLowerCase())
+      identityFields.map((field) => String(removedRow?.[field] ?? "").trim().toLowerCase()).join("|")
+    // Drop this row and any cloned rows that share the same identity.
+    const nextRows = (current.rows ?? []).filter((row) => {
+      if (row.id === rowId) return false
+      if (!removedKey || removedKey === "|||") return true
+      const key = identityFields
+        .map((field) => String(row?.[field] ?? "").trim().toLowerCase())
         .join("|")
+      return key !== removedKey
+    })
     const nextRegister = {
       ...current,
-      rows: (current.rows ?? []).filter((row) => row.id !== rowId),
+      rows: nextRows,
       removedIdentityKeys: [
         ...new Set([
           ...(Array.isArray(current.removedIdentityKeys) ? current.removedIdentityKeys : []),
