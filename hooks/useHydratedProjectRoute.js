@@ -25,12 +25,13 @@ export function useHydratedProjectRoute(projectId, resolveItem) {
 
     const project = getProject(projectId)
     if (!project) {
-      // Wait for cache/Postgres before treating the project as missing.
-      if (!syncReady) return
+      // Keep showing the last local project while background sync catches up.
       if (lastProjectRef.current?.id === projectId) {
         setChecked(true)
         return
       }
+      // Wait for local hydrate/syncReady before treating the project as missing.
+      if (!syncReady) return
       router.replace("/")
       return
     }

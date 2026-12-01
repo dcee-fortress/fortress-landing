@@ -234,7 +234,11 @@ export default function HomeMenu({ projectId }) {
   }
 
   if (!shownProject) {
-    if (!hasHydrated || !syncReady) {
+    // Open from local cache as soon as the client hydrates — do not wait on sync.
+    if (!hasHydrated) {
+      return <PageLoadingShell />
+    }
+    if (!syncReady) {
       return <PageLoadingShell />
     }
     return (

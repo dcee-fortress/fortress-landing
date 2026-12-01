@@ -1,6 +1,14 @@
 "use client"
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react"
+import {
+  createContext,
+  startTransition,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react"
 import { getAllProjects, getMenuProjects, getProjectById } from "@/lib/projectList"
 import { createCustomProject } from "@/lib/projectRegistry"
 import { useHasHydrated } from "@/hooks/useHasHydrated"
@@ -13,7 +21,9 @@ export function ProjectsProvider({ children }) {
   const [syncReady, setSyncReady] = useState(false)
 
   const refresh = useCallback(() => {
-    setVersion((current) => current + 1)
+    startTransition(() => {
+      setVersion((current) => current + 1)
+    })
   }, [])
 
   useEffect(() => {
@@ -24,7 +34,8 @@ export function ProjectsProvider({ children }) {
 
     const handleSharedStorageChange = () => {
       window.clearTimeout(refreshTimer)
-      refreshTimer = window.setTimeout(() => refresh(), 400)
+      // Debounce + transition so background sync never freezes typing/taps.
+      refreshTimer = window.setTimeout(() => refresh(), 600)
     }
 
     void import("@/lib/sharedPersistence").then(({ startSharedPersistence }) => {
@@ -33,11 +44,11 @@ export function ProjectsProvider({ children }) {
       refresh()
       stopSharedPersistence = startSharedPersistence()
       window.addEventListener("grove-shared-storage-change", handleSharedStorageChange)
-      // Never hold the brand loading screen for long — offline must feel instant.
+      // Local cache is enough to unlock the UI — network sync stays in the background.
       timeoutId = window.setTimeout(() => {
         setSyncReady(true)
         refresh()
-      }, 1_500)
+      }, 400)
       void stopSharedPersistence.ready?.then(() => {
         window.clearTimeout(timeoutId)
         setSyncReady(true)

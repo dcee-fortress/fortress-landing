@@ -1,9 +1,9 @@
 import { defaultCache } from "@serwist/next/worker"
 import { Serwist, CacheFirst, ExpirationPlugin } from "serwist"
 
-const PAGE_CACHE = "rodcroft-pages-v7"
-const STATIC_CACHE = "rodcroft-static-v7"
-const RSC_CACHE = "rodcroft-rsc-v7"
+const PAGE_CACHE = "rodcroft-pages-v8"
+const STATIC_CACHE = "rodcroft-static-v8"
+const RSC_CACHE = "rodcroft-rsc-v8"
 const START_URL = "/project/p-1789313935790"
 /** When no cache exists, wait this long for network before falling through. */
 const NETWORK_TIMEOUT_MS = 1200
@@ -26,6 +26,9 @@ const LEGACY_CACHES = [
   "rodcroft-pages-v6",
   "rodcroft-static-v6",
   "rodcroft-rsc-v6",
+  "rodcroft-pages-v7",
+  "rodcroft-static-v7",
+  "rodcroft-rsc-v7",
 ]
 
 function isRscRequest(request) {

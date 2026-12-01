@@ -106,8 +106,20 @@ export default function OfflineAppBootstrap() {
     let cancelled = false
 
     const onControllerChange = () => {
-      // New SW took over — refresh once online so the shell stays current.
-      if (readOnline()) window.location.reload()
+      // New SW took over — never yank the open UI mid-edit (WhatsApp-style).
+      // Apply the update the next time the app is backgrounded or hidden.
+      if (!readOnline()) return
+      const reloadWhenHidden = () => {
+        if (document.visibilityState === "hidden") {
+          document.removeEventListener("visibilitychange", reloadWhenHidden)
+          window.location.reload()
+        }
+      }
+      if (document.visibilityState === "hidden") {
+        window.location.reload()
+        return
+      }
+      document.addEventListener("visibilitychange", reloadWhenHidden)
     }
 
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange)
@@ -209,26 +221,21 @@ export default function OfflineAppBootstrap() {
     setShowInstall(false)
   }
 
+  // Sync runs in the background and must not cover or reshape the open interface.
+  // Only show connectivity banners that help the user (offline / pending upload).
   const banner =
     offline ? (
       <div
         role="status"
-        className="fixed inset-x-0 top-0 z-[80] bg-amber-500 px-3 py-1.5 text-center text-xs font-medium text-zinc-900"
+        className="pointer-events-none fixed inset-x-0 top-0 z-[80] bg-amber-500 px-3 py-1.5 text-center text-xs font-medium text-zinc-900"
       >
         Airplane / offline mode — full Rodcroft on this device. Changes save locally and sync when
         you reconnect.
       </div>
-    ) : syncing ? (
+    ) : pendingOffline && !syncing ? (
       <div
         role="status"
-        className="fixed inset-x-0 top-0 z-[80] bg-sky-600 px-3 py-1.5 text-center text-xs font-medium text-white"
-      >
-        Syncing live data… New files and entries from other users appear automatically.
-      </div>
-    ) : pendingOffline ? (
-      <div
-        role="status"
-        className="fixed inset-x-0 top-0 z-[80] bg-emerald-600 px-3 py-1.5 text-center text-xs font-medium text-white"
+        className="pointer-events-none fixed inset-x-0 top-0 z-[80] bg-emerald-600 px-3 py-1.5 text-center text-xs font-medium text-white"
       >
         {pendingCount > 0
           ? `${pendingCount} pending sync ${pendingCount === 1 ? "entry" : "entries"} on this phone — tap Sync in the header to upload.`

@@ -1,5 +1,6 @@
 "use client"
 
+import { useRef } from "react"
 import { notFound } from "next/navigation"
 import PageLoadingShell from "@/components/project/PageLoadingShell"
 import RestrictedAreaGate from "@/components/project/RestrictedAreaGate"
@@ -30,6 +31,7 @@ export default function MaterialSchedulePageClient({
 }) {
   const { syncReady } = useProjects()
   const { getSlotsForDay, version } = useProjectData()
+  const lastViewRef = useRef(null)
   const { isReady, project } = useHydratedProjectRoute(projectId, () => {
     void version
     return resolveScheduleSlot(projectId, dayId, slotId, scheduleType, getSlotsForDay)
@@ -39,28 +41,38 @@ export default function MaterialSchedulePageClient({
     ? resolveScheduleSlot(projectId, dayId, slotId, scheduleType, getSlotsForDay)
     : null
 
-  if (isReady && syncReady && !project) {
+  if (project && slot) {
+    lastViewRef.current = { project, slot }
+  }
+
+  // Keep the open schedule on screen while background sync refreshes providers.
+  const view = project && slot ? { project, slot } : lastViewRef.current
+
+  if (isReady && syncReady && !project && !view) {
     notFound()
   }
 
-  if (isReady && syncReady && project && !slot) {
+  if (isReady && syncReady && project && !slot && !view) {
     notFound()
   }
+
+  const shownProject = view?.project
+  const shownSlot = view?.slot
 
   return (
     <RestrictedAreaGate title="Valuations entry">
-      {!isReady || !project || !slot ? (
+      {!shownProject || !shownSlot ? (
         <PageLoadingShell />
       ) : (
         <div className="app-page-frame text-zinc-900">
           <div className="mx-auto max-w-6xl">
             <MaterialScheduleView
               projectId={projectId}
-              projectName={projectName || project.name}
+              projectName={projectName || shownProject.name}
               dayId={dayId}
               dayLabel={dayLabel}
               slotId={slotId}
-              slotLabel={`${slot.startTime} – ${slot.endTime}`}
+              slotLabel={`${shownSlot.startTime} – ${shownSlot.endTime}`}
               scheduleType={scheduleType}
             />
           </div>
