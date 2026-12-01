@@ -1,8 +1,15 @@
+"use client"
+
+import { useEffect } from "react"
+
 /**
  * Next.js route `loading.jsx` fallback.
- * Return null so soft navigations never tear down the open Rodcroft UI
- * (WhatsApp-style: keep the shell interactive while the next page paints).
+ * Does not blank the page — only tips the top-right open spinner.
  */
 export default function NonBlockingRouteLoading() {
+  useEffect(() => {
+    window.dispatchEvent(new Event("rodcroft-route-pending"))
+  }, [])
+
   return null
 }

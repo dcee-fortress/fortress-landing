@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation"
 import Icon from "@/components/icon/icon"
 import OfflineHistoryNav from "@/components/project/OfflineHistoryNav"
 import OfflineSyncHeaderControls from "@/components/project/OfflineSyncHeaderControls"
+import RouteOpenLoadingIndicator from "@/components/project/RouteOpenLoadingIndicator"
 import RestrictedAreaLoginDialog from "@/components/project/RestrictedAreaLoginDialog"
 import { useProjects } from "@/components/project/ProjectsProvider"
 import { APP_BRAND } from "@/lib/appBrand"
@@ -204,6 +205,8 @@ export default function ProjectMenu() {
             <Icon name="settings-2" size={22} />
             <span className="hidden text-sm font-medium lg:inline">Settings</span>
           </button>
+
+          <RouteOpenLoadingIndicator />
         </div>
       </header>
 

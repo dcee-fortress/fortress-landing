@@ -195,6 +195,7 @@ export default function OfflineHistoryNav() {
     setCanBack(buttons.canBack)
     setCanForward(buttons.canForward)
     // Soft nav keeps the open UI alive; hard-assign only when offline for cached HTML.
+    window.dispatchEvent(new Event("rodcroft-route-pending"))
     if (readOnline()) {
       router.push(target)
       return
