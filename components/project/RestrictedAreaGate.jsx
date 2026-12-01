@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useHasHydrated } from "@/hooks/useHasHydrated"
 import {
   RESTRICTED_AREA_REMEMBER_KEY,
@@ -26,6 +26,7 @@ export default function RestrictedAreaGate({
 }) {
   const gold = tone === "gold"
   const hasHydrated = useHasHydrated()
+  // null on SSR for hydration match; resolved before paint on the client.
   const [access, setAccess] = useState(null)
   const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
@@ -33,11 +34,21 @@ export default function RestrictedAreaGate({
   const [error, setError] = useState("")
   const countedRef = useRef(false)
 
+  useLayoutEffect(() => {
+    const remembered = Boolean(isRemembered())
+    const renewalDue = !remembered && getSavedLoginStatus(rememberKey).renewalDue
+    setAccess({ unlocked: remembered, auto: remembered, renewalDue })
+    if (renewalDue) setRemember(true)
+  }, [isRemembered, rememberKey])
+
   useEffect(() => {
     if (!hasHydrated) return
     const remembered = isRemembered()
     const renewalDue = !remembered && getSavedLoginStatus(rememberKey).renewalDue
-    setAccess((current) => current ?? { unlocked: remembered, auto: remembered, renewalDue })
+    setAccess((current) => {
+      if (current?.unlocked) return current
+      return { unlocked: remembered, auto: remembered, renewalDue }
+    })
     if (renewalDue) setRemember(true)
   }, [hasHydrated, isRemembered, rememberKey])
 
@@ -67,15 +78,10 @@ export default function RestrictedAreaGate({
   }`
 
   if (!ready) {
+    // Tiny non-blocking placeholder — no full-page skeleton that freezes the shell.
     return (
-      <div className="app-page-frame text-zinc-900">
-        <div className="app-content-shell flex min-h-[60vh] items-center justify-center">
-          <div className={cardClass}>
-            <p className="text-sm text-zinc-500" suppressHydrationWarning>
-              Checking access…
-            </p>
-          </div>
-        </div>
+      <div className="app-page-frame text-zinc-900" aria-busy="true" suppressHydrationWarning>
+        <div className="app-content-shell py-8 text-center text-sm text-zinc-500">Opening…</div>
       </div>
     )
   }

@@ -234,16 +234,15 @@ export default function HomeMenu({ projectId }) {
   }
 
   if (!shownProject) {
-    // Open from local cache as soon as the client hydrates — do not wait on sync.
+    // Local cache only — never block the home menu on background sync.
     if (!hasHydrated) {
-      return <PageLoadingShell />
-    }
-    if (!syncReady) {
       return <PageLoadingShell />
     }
     return (
       <div className="app-content-shell">
-        <p className="text-sm text-zinc-500">This project is not available.</p>
+        <p className="text-sm text-zinc-500">
+          {syncReady ? "This project is not available." : "Opening saved project…"}
+        </p>
       </div>
     )
   }

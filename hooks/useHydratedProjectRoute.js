@@ -6,6 +6,10 @@ import { useProjects } from "@/components/project/ProjectsProvider"
 import { useHasHydrated } from "@/hooks/useHasHydrated"
 import { ensureDailyFilesThroughToday } from "@/lib/dailyFileSync"
 
+/**
+ * Local-first project route unlock. Once a project/item has painted, keep it
+ * sticky across sync version bumps so the page never remounts to a skeleton.
+ */
 export function useHydratedProjectRoute(projectId, resolveItem) {
   const hasHydrated = useHasHydrated()
   const router = useRouter()
@@ -13,6 +17,7 @@ export function useHydratedProjectRoute(projectId, resolveItem) {
   const resolveRef = useRef(resolveItem)
   const preparedRef = useRef(new Set())
   const lastProjectRef = useRef(null)
+  const lastItemRef = useRef(null)
   const [checked, setChecked] = useState(false)
 
   resolveRef.current = resolveItem
@@ -57,13 +62,24 @@ export function useHydratedProjectRoute(projectId, resolveItem) {
 
   const project =
     liveProject ||
-    (checked && lastProjectRef.current?.id === projectId ? lastProjectRef.current : null)
+    (lastProjectRef.current?.id === projectId ? lastProjectRef.current : null)
 
-  const item =
-    hasHydrated && checked && project && resolveRef.current ? resolveRef.current(project) : null
+  let item = null
+  if (hasHydrated && project && resolveRef.current) {
+    try {
+      item = resolveRef.current(project)
+    } catch {
+      item = null
+    }
+  }
+  if (item) lastItemRef.current = item
+  else if (checked && lastItemRef.current) item = lastItemRef.current
+
+  // Ready as soon as local cache has the project — do not wait on sync.
+  const isReady = Boolean(hasHydrated && project && (checked || liveProject))
 
   return {
-    isReady: hasHydrated && checked && Boolean(project),
+    isReady,
     syncReady,
     project,
     item,

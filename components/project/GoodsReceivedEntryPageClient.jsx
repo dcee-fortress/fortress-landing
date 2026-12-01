@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { notFound } from "next/navigation"
 import GoodsReceivedEntryView from "@/components/project/GoodsReceivedEntryView"
 import PageLoadingShell from "@/components/project/PageLoadingShell"
@@ -19,7 +19,7 @@ import {
 
 export default function GoodsReceivedEntryPageClient({ projectId, dayId }) {
   const [ensured, setEnsured] = useState(false)
-  const [tick, setTick] = useState(0)
+  const lastResolvedRef = useRef(null)
   const { isReady, syncReady, project } = useHydratedProjectRoute(
     projectId,
     () => getGoodsReceivedDailyFile(projectId, dayId)
@@ -31,33 +31,33 @@ export default function GoodsReceivedEntryPageClient({ projectId, dayId }) {
     void ensureGoodsReceivedAutoDailyFiles(projectId)
       .catch(() => false)
       .finally(() => {
-        if (!cancelled) {
-          setEnsured(true)
-          setTick((value) => value + 1)
-        }
+        if (!cancelled) setEnsured(true)
       })
     return () => {
       cancelled = true
     }
   }, [isReady, projectId, dayId])
 
-  // Resolve from local store on every ensure tick — do not wait on Postgres for the shell.
+  // Resolve from local store — do not wait on Postgres for the shell.
   const resolved =
     isReady && projectId && dayId
       ? getGoodsReceivedDailyFile(projectId, dayId)
       : null
 
-  if (!isReady) {
+  if (resolved) lastResolvedRef.current = resolved
+  const shown = resolved || lastResolvedRef.current
+
+  if (!isReady && !shown) {
     return <PageLoadingShell />
   }
 
-  if (syncReady && ensured && !resolved) {
+  if (syncReady && ensured && !shown) {
     notFound()
   }
 
-  if (!resolved) {
-    // Brief wait while auto day files are written; keep the finance gate from flashing empty.
-    return <PageLoadingShell key={`fuel-entry-wait-${tick}`} />
+  if (!shown) {
+    // Brief wait while auto day files are written — stable shell, no remount key.
+    return <PageLoadingShell />
   }
 
   return (

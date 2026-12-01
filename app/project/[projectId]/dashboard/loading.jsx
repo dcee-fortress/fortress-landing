@@ -1,1 +1,1 @@
-export { default } from "@/components/project/PageLoadingShell"
+export { default } from "@/components/project/NonBlockingRouteLoading"

@@ -1,8 +1,9 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import Icon from "@/components/icon/icon"
+import { readOnline } from "@/components/fortress/offline"
 
 const STACK_KEY = "rodcroft-history-stack-v2"
 const INDEX_KEY = "rodcroft-history-index-v2"
@@ -93,6 +94,7 @@ function syncButtons(stack, index) {
  */
 export default function OfflineHistoryNav() {
   const pathname = usePathname()
+  const router = useRouter()
   const [canBack, setCanBack] = useState(false)
   const [canForward, setCanForward] = useState(false)
 
@@ -192,7 +194,11 @@ export default function OfflineHistoryNav() {
     const buttons = syncButtons(stack, nextIndex)
     setCanBack(buttons.canBack)
     setCanForward(buttons.canForward)
-    // Hard navigation so offline / PWA can open cached HTML.
+    // Soft nav keeps the open UI alive; hard-assign only when offline for cached HTML.
+    if (readOnline()) {
+      router.push(target)
+      return
+    }
     window.location.assign(target)
   }
 

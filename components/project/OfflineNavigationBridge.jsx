@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
-import { preferCacheFirstNavigation } from "@/components/fortress/offline"
+import { readOnline } from "@/components/fortress/offline"
 import { hydrateGroveStoreFromSession } from "@/lib/groveClientStore"
 
 function isAppPath(pathname) {
@@ -15,9 +15,9 @@ function isAppPath(pathname) {
 }
 
 /**
- * Offline, slow network, or installed PWA: force full document navigations so
- * Fuel schedule / QS pages open from cached HTML instead of fragile RSC soft nav.
- * Always hard-open fuel-schedule routes even on fast online (recurring open failure).
+ * Offline-only hard navigation fallback so cached HTML can open.
+ * Online / installed PWA: leave Next soft navigation alone so the open UI
+ * never blanks while the next page paints (WhatsApp-style).
  */
 export default function OfflineNavigationBridge() {
   useEffect(() => {
@@ -27,6 +27,8 @@ export default function OfflineNavigationBridge() {
       if (event.defaultPrevented) return
       if (event.button !== 0) return
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+      // Soft nav keeps the shell interactive; hard-assign only when truly offline.
+      if (readOnline()) return
 
       const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null
       if (!anchor) return
@@ -44,9 +46,6 @@ export default function OfflineNavigationBridge() {
       if (`${url.pathname}${url.search}` === `${window.location.pathname}${window.location.search}`) {
         return
       }
-
-      const isFuelSchedule = url.pathname.includes("/dashboard/fuel-schedule")
-      if (!isFuelSchedule && !preferCacheFirstNavigation()) return
 
       event.preventDefault()
       event.stopPropagation()
