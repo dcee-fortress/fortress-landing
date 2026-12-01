@@ -79,8 +79,13 @@ export default function PlantOperatorRegisterTable({ projectId, projectName, mon
     ensurePlantOperatorRegistersExist(projectId)
     const next = getPlantOperatorRegisterData(projectId, monthId)
     const current = registerRef.current
-    // Don't let a stale reload wipe rows that were just added locally.
-    if ((current?.rows?.length ?? 0) > (next?.rows?.length ?? 0)) {
+    const currentAt = Date.parse(current?.updatedAt || "") || 0
+    const nextAt = Date.parse(next?.updatedAt || "") || 0
+    // Keep a newer local add; never block a newer shorter list (successful delete).
+    if (
+      (current?.rows?.length ?? 0) > (next?.rows?.length ?? 0) &&
+      currentAt > nextAt
+    ) {
       return
     }
     registerRef.current = next
@@ -124,14 +129,18 @@ export default function PlantOperatorRegisterTable({ projectId, projectName, mon
     editingCountRef.current = Math.max(0, editingCountRef.current - 1)
     window.clearTimeout(saveTimerRef.current)
     savePlantOperatorRegisterData(projectId, monthId, registerRef.current)
+    if (editingCountRef.current === 0) refresh()
   }
 
   const updateRow = (rowId, field, value) => {
     const current = registerRef.current
-    persist({
-      ...current,
-      rows: current.rows.map((row) => (row.id === rowId ? { ...row, [field]: value } : row)),
-    })
+    persist(
+      {
+        ...current,
+        rows: current.rows.map((row) => (row.id === rowId ? { ...row, [field]: value } : row)),
+      },
+      { refreshAfter: true }
+    )
   }
 
   const setAttendance = (rowId, day) => {
@@ -152,7 +161,7 @@ export default function PlantOperatorRegisterTable({ projectId, projectName, mon
           }
         }),
       },
-      { immediate: true }
+      { refreshAfter: true, immediate: true }
     )
   }
 
