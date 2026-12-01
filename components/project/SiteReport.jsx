@@ -5,10 +5,6 @@ import { startTransition, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import ExportPdfButton from "@/components/project/ExportPdfButton"
 import Icon from "@/components/icon/icon"
-import GoodsReceivedDashboardTable, {
-  GOODS_RECEIVED_DASHBOARD_COLUMNS,
-} from "@/components/project/GoodsReceivedDashboardTable"
-import TableExportButtons from "@/components/project/TableExportButtons"
 import WorkingHoursWeatherCard from "@/components/project/WorkingHoursWeatherCard"
 import { useProjectData } from "@/components/project/ProjectDataProvider"
 import { useHasHydrated } from "@/hooks/useHasHydrated"
@@ -221,29 +217,6 @@ export default function SiteReport({ projectName, projectId, period, file }) {
       </header>
 
       <WorkingHoursWeatherCard projectName={projectName} reportType={period} reportId={fileId} />
-
-      <section className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-200 px-4 py-3 sm:px-5">
-          <div>
-            <h2 className="text-base font-semibold text-zinc-900">Fuel consumed</h2>
-            <p className="mt-0.5 text-sm text-zinc-500">
-              Live rollup from fuel consumed entries for this {period === "daily" ? "day" : period}.
-              The same figures appear in the site report document below.
-            </p>
-          </div>
-          <TableExportButtons
-            columns={GOODS_RECEIVED_DASHBOARD_COLUMNS}
-            rows={fuelLines}
-            title={`Site report fuel consumed · ${period}`}
-            projectName={projectName}
-            filename={`site-report-fuel-${period}-${fileId || "report"}`}
-          />
-        </div>
-        <GoodsReceivedDashboardTable
-          lines={fuelLines}
-          emptyMessage="No fuel consumed for this period yet. Enter quantities on daily fuel consumed, then reopen this report."
-        />
-      </section>
 
       <section className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-4 py-3 md:px-6">
