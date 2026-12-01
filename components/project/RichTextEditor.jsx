@@ -236,6 +236,7 @@ export default function RichTextEditor({
 }) {
   const editorRef = useRef(null)
   const lastHtmlRef = useRef(value)
+  const lastKeyRef = useRef(editorKey)
   const colorInputRef = useRef(null)
   const highlightInputRef = useRef(null)
   const wordInputRef = useRef(null)
@@ -298,15 +299,19 @@ export default function RichTextEditor({
     const next = value || ""
     const currentDom = editorRef.current.innerHTML
     const isFocused = document.activeElement === editorRef.current
+    // editorKey bumps when auto tables (valuations / fuel allocated) regenerate —
+    // always apply that refresh even if the notes area is focused.
+    const forceFromKey = lastKeyRef.current !== editorKey
+    lastKeyRef.current = editorKey
 
-    if (isFocused && currentDom) {
+    if (isFocused && currentDom && !forceFromKey) {
       lastHtmlRef.current = currentDom
       return
     }
 
     const needsHydration = currentDom === "" && next !== ""
 
-    if (next !== lastHtmlRef.current || needsHydration) {
+    if (next !== lastHtmlRef.current || needsHydration || forceFromKey) {
       editorRef.current.innerHTML = next
       lastHtmlRef.current = next
     }

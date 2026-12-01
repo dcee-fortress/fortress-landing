@@ -109,15 +109,16 @@ export default function SiteReport({ projectName, projectId, period, file }) {
   const documentHtml = notesReady ? composeSiteReportDocument(generated, notes) : ""
   const editorKey = `${projectId}-${period}-${fileId}-body-${generated.length}-${(
     generated.match(/<td/g) || []
-  ).length}-${fuelLines.length}-${storeTick}-${version}`
+  ).length}-${fuelLines.length}-${storeTick}-${version}-${generated.slice(0, 120)}`
 
   const handleChange = (html) => {
     const nextNotes = extractSiteReportNotes(html)
-    const stored = nextNotes == null ? html : nextNotes
-    setNotes(stored)
+    // Never treat the full auto-generated document as notes (marker missing).
+    if (nextNotes == null) return
+    setNotes(nextNotes)
     if (saveTimer.current) clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(() => {
-      saveSiteReportNotes(projectId, period, fileId, stored)
+      saveSiteReportNotes(projectId, period, fileId, nextNotes)
     }, 400)
   }
 
@@ -213,10 +214,11 @@ export default function SiteReport({ projectName, projectId, period, file }) {
         <div className="p-4 md:p-6">
           {notesReady && hasHydrated ? (
             <RichTextEditor
+              key={editorKey}
               editorKey={editorKey}
               value={documentHtml}
               onChange={handleChange}
-              placeholder="Valuations, materials, equipment, fuel, and incidents appear here."
+              placeholder="Valuations, materials, equipment, fuel allocated, and incidents appear here."
               minHeight={720}
               allowWordImport
               wordExportFileName={`${period}-site-report-${fileId}`}

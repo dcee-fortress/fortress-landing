@@ -167,7 +167,7 @@ function MaterialScheduleEditor({
       limit: 200,
     })
 
-  // Edits stay in the day draft so the template can roll forward; Save publishes to dashboards.
+  // Draft + publish: dashboards / site report / fuel allocated read the published store.
   const persistDraft = useCallback(
     (nextRows = rowsRef.current) => {
       writeMaterialScheduleDraftRows(projectId, dayId, slotId, scheduleType, nextRows, {
@@ -175,6 +175,21 @@ function MaterialScheduleEditor({
       })
     },
     [projectId, dayId, slotId, scheduleType]
+  )
+
+  const publishRows = useCallback(
+    (nextRows = rowsRef.current) => {
+      writeMaterialScheduleDraftRows(projectId, dayId, slotId, scheduleType, nextRows, {
+        edited: true,
+      })
+      saveMaterialScheduleRows(projectId, dayId, slotId, scheduleType, nextRows)
+      try {
+        saveSlotsForDay(dayId, sortSlots(getSlotsForDay(dayId)))
+      } catch {
+        /* slots optional — schedule rows still publish */
+      }
+    },
+    [projectId, dayId, slotId, scheduleType, saveSlotsForDay, getSlotsForDay]
   )
 
   useEffect(() => {
@@ -209,16 +224,17 @@ function MaterialScheduleEditor({
     if (!hasEditedRef.current) return undefined
 
     const timeoutId = window.setTimeout(() => {
-      persistDraft(rowsRef.current)
-    }, 200)
+      publishRows(rowsRef.current)
+      setSavedMessage("Saved automatically — dashboards and site report updated.")
+    }, 350)
 
     return () => window.clearTimeout(timeoutId)
-  }, [persistDraft, rows])
+  }, [publishRows, rows])
 
   useEffect(() => {
     const flush = () => {
       if (!hasEditedRef.current) return
-      persistDraft(rowsRef.current)
+      publishRows(rowsRef.current)
     }
 
     const onVisibility = () => {
@@ -234,7 +250,7 @@ function MaterialScheduleEditor({
       window.removeEventListener("beforeunload", flush)
       document.removeEventListener("visibilitychange", onVisibility)
     }
-  }, [persistDraft])
+  }, [publishRows])
 
   const markEdited = () => {
     hasEditedRef.current = true
@@ -316,7 +332,6 @@ function MaterialScheduleEditor({
     setRows((current) => {
       const next = [...current, createMaterialRow("", dayId)]
       rowsRef.current = next
-      persistDraft(next)
       return next
     })
   }
@@ -328,7 +343,6 @@ function MaterialScheduleEditor({
     setRows((current) => {
       const next = current.filter((row) => row.id !== rowId)
       rowsRef.current = next
-      persistDraft(next)
       return next
     })
     setSelectedCell(null)
@@ -343,10 +357,9 @@ function MaterialScheduleEditor({
     endEditSession()
     rowsRef.current = previous
     setRows(previous)
-    persistDraft(previous)
     setSelectedCell(null)
     setLiveDraft(null)
-  }, [undo, persistDraft, endEditSession])
+  }, [undo, endEditSession])
 
   const handleSave = async () => {
     try {
@@ -356,7 +369,7 @@ function MaterialScheduleEditor({
       ])
       hasEditedRef.current = false
       setSavedMessage(
-        `${schedule.label} saved. Dashboards now include this day. Later days you have not edited show this exact entry.`
+        `${schedule.label} saved. Dashboards and site report now include this day.`
       )
     } catch (error) {
       setSavedMessage(
@@ -881,8 +894,8 @@ function MaterialScheduleEditor({
             ) : (
               <p className="text-sm text-zinc-500">
                 {simplifiedEntry
-                  ? "Pick a BOQ activity description only — unit fills from the BOQ. Enter details and production, then Save."
-                  : "This entry rolls onto later days you have not edited. Dashboards update when you press Save."}
+                  ? "Pick a BOQ activity description only — unit fills from the BOQ. Enter details and production; values save automatically to dashboards and site report."
+                  : "This entry rolls onto later days you have not edited. Values save automatically to dashboards and site report."}
               </p>
             )}
             <ExportPdfButton
