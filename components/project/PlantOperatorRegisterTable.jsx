@@ -134,10 +134,30 @@ export default function PlantOperatorRegisterTable({ projectId, projectName, mon
 
   const updateRow = (rowId, field, value) => {
     const current = registerRef.current
+    const identityFields = ["supplier", "plant", "plantNumber", "operatorName"]
+    const nextRows = current.rows.map((row) => {
+      if (row.id !== rowId) return row
+      return { ...row, [field]: value }
+    })
+    const before = current.rows.find((row) => row.id === rowId)
+    const after = nextRows.find((row) => row.id === rowId)
+    const beforeKey = before
+      ? identityFields.map((f) => String(before?.[f] ?? "").trim().toLowerCase()).join("|")
+      : ""
+    const afterKey = after
+      ? identityFields.map((f) => String(after?.[f] ?? "").trim().toLowerCase()).join("|")
+      : ""
+    const removedIdentityKeys = [...(Array.isArray(current.removedIdentityKeys) ? current.removedIdentityKeys : [])]
+    // Clearing or renaming an identity must tombstone the old key so carry/sync cannot clone it back.
+    if (beforeKey && beforeKey !== "|||" && beforeKey !== afterKey) {
+      removedIdentityKeys.push(beforeKey)
+    }
     persist(
       {
         ...current,
-        rows: current.rows.map((row) => (row.id === rowId ? { ...row, [field]: value } : row)),
+        rows: nextRows,
+        removedIdentityKeys: [...new Set(removedIdentityKeys)],
+        userEdited: true,
       },
       { refreshAfter: true }
     )
@@ -254,9 +274,9 @@ export default function PlantOperatorRegisterTable({ projectId, projectName, mon
           <TableExportButtons
             columns={exportColumns}
             rows={exportRows}
-            title={`Plant register · ${monthName}`}
+            title={`Operator register · ${monthName}`}
             projectName={projectName || "Project"}
-            filename={`plant-register-${monthId}`}
+            filename={`operator-register-${monthId}`}
             showTotal={false}
           />
           <button

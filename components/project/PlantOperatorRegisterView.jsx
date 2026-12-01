@@ -26,7 +26,7 @@ export default function PlantOperatorRegisterView({ projectName, projectId, file
         </Link>
         <header className="space-y-1">
           <p className="text-sm font-medium uppercase tracking-wide text-zinc-500">
-            Monthly Plant Operator Register
+            Monthly Operator Register
           </p>
           <h1 className="text-3xl font-semibold tracking-tight text-zinc-900">
             {formatPlantOperatorRegisterLabel(file)}
