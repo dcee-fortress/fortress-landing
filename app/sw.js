@@ -1,9 +1,9 @@
 import { defaultCache } from "@serwist/next/worker"
 import { Serwist, CacheFirst, ExpirationPlugin } from "serwist"
 
-const PAGE_CACHE = "rodcroft-pages-v5"
-const STATIC_CACHE = "rodcroft-static-v5"
-const RSC_CACHE = "rodcroft-rsc-v5"
+const PAGE_CACHE = "rodcroft-pages-v6"
+const STATIC_CACHE = "rodcroft-static-v6"
+const RSC_CACHE = "rodcroft-rsc-v6"
 const START_URL = "/project/p-1789313935790"
 /** When no cache exists, wait this long for network before falling through. */
 const NETWORK_TIMEOUT_MS = 1200
@@ -20,6 +20,9 @@ const LEGACY_CACHES = [
   "rodcroft-pages-v4",
   "rodcroft-static-v4",
   "rodcroft-rsc-v4",
+  "rodcroft-pages-v5",
+  "rodcroft-static-v5",
+  "rodcroft-rsc-v5",
 ]
 
 function isRscRequest(request) {
@@ -180,14 +183,44 @@ async function handleNavigationRequest({ request, event }) {
   }
 }
 
+function isFuelScheduleRsc(request) {
+  try {
+    return new URL(request.url).pathname.includes("/dashboard/fuel-schedule")
+  } catch {
+    return false
+  }
+}
+
 /**
- * Soft navigations: stale-while-revalidate so online opens feel like airplane mode.
- * Background revalidate keeps fuel schedule / entry pages current after deploy.
+ * Soft navigations: stale-while-revalidate for speed.
+ * Fuel schedule stays network-first — empty RSC 503s were why it kept failing to open.
+ * Online never returns an empty 503 (that blanks Next soft nav).
  */
 async function handleRscRequest({ request, event }) {
   const offline = isDeviceOffline()
   const cache = await caches.open(RSC_CACHE)
+  const fuelSchedule = isFuelScheduleRsc(request)
   const cached = await cache.match(request, { ignoreSearch: false })
+
+  // Fuel schedule: always prefer live RSC when online so the daily list mounts.
+  if (!offline && fuelSchedule) {
+    try {
+      const response = await fetch(request)
+      if (response.ok) {
+        event?.waitUntil?.(
+          Promise.all([
+            cache.put(request, response.clone()).catch(() => {}),
+            cacheDocumentHtml(request),
+          ])
+        )
+      }
+      return response
+    } catch {
+      if (cached) return cached
+      // Fall through to a real network retry without timeout — never empty 503 online.
+      return fetch(request)
+    }
+  }
 
   if (cached) {
     if (!offline) {
@@ -242,11 +275,8 @@ async function handleRscRequest({ request, event }) {
       }
       return response
     } catch {
-      return new Response("", {
-        status: 503,
-        statusText: "Offline",
-        headers: { "Cache-Control": "no-store" },
-      })
+      // Online: do not hand Next an empty body — keep the request pending via opaque retry.
+      return fetch(request)
     }
   }
 }

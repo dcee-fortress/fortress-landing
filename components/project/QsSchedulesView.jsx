@@ -6,13 +6,13 @@ import Link from "next/link"
 import {
   QS_SCHEDULE_MODULES,
   getDashboardHref,
-  getGoodsReceivedDailyHref,
+  getMaterialSchedulesHref,
   getQsEngineeringHref,
 } from "@/lib/projectRoutes"
 
 function scheduleHref(projectId, view) {
-  // Open fuel schedule straight on daily fuel files so entry is one tap away.
-  if (view === "fuel-schedule") return getGoodsReceivedDailyHref(projectId)
+  // /fuel-schedule renders the daily fuel consumed list directly (no soft-nav RSC hop).
+  if (view === "fuel-schedule") return getMaterialSchedulesHref(projectId)
   return getDashboardHref(projectId, view)
 }
 
@@ -47,7 +47,8 @@ export default function QsSchedulesView({ projectId, projectName }) {
             icon={item.icon}
             title={item.label}
             description={item.description}
-            prefetch
+            prefetch={item.view !== "fuel-schedule"}
+            hardNav={item.view === "fuel-schedule"}
           />
         ))}
       </div>
