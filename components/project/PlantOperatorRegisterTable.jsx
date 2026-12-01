@@ -180,14 +180,32 @@ export default function PlantOperatorRegisterTable({ projectId, projectName, mon
   }
 
   const removeRow = (rowId) => {
+    // Stop a focused cell blur from saving the pre-delete rows after Remove.
+    editingCountRef.current = 0
+    window.clearTimeout(saveTimerRef.current)
     const current = registerRef.current
-    persist(
-      {
-        ...current,
-        rows: current.rows.filter((row) => row.id !== rowId),
-      },
-      { refreshAfter: true, immediate: true }
-    )
+    const removedRow = (current.rows ?? []).find((row) => row.id === rowId)
+    const removedKey =
+      removedRow &&
+      ["supplier", "plant", "plantNumber", "operatorName"]
+        .map((field) => String(removedRow?.[field] ?? "").trim().toLowerCase())
+        .join("|")
+    const nextRegister = {
+      ...current,
+      rows: (current.rows ?? []).filter((row) => row.id !== rowId),
+      removedIdentityKeys: [
+        ...new Set([
+          ...(Array.isArray(current.removedIdentityKeys) ? current.removedIdentityKeys : []),
+          ...(removedKey && removedKey !== "|||" ? [removedKey] : []),
+        ]),
+      ],
+      userEdited: true,
+      updatedAt: new Date().toISOString(),
+    }
+    registerRef.current = nextRegister
+    setRegister(nextRegister)
+    savePlantOperatorRegisterData(projectId, monthId, nextRegister)
+    refresh()
   }
 
   const dayNumbers = Array.from({ length: daysInMonth }, (_, index) => index + 1)
