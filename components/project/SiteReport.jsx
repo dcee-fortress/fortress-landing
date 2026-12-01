@@ -169,7 +169,7 @@ export default function SiteReport({ projectName, projectId, period, file }) {
           {reportHeading(period, file)}
         </h1>
         <p className="max-w-3xl text-sm text-zinc-500 sm:text-base">
-          {projectName}. Weather is for this {period === "daily" ? "day" : period === "weekly" ? "week" : "month"}. The document below rolls valuations, materials on site, equipment in use, fuel consumed, and SHEQ incidents onto one page.
+          {projectName}. Weather is for this {period === "daily" ? "day" : period === "weekly" ? "week" : "month"}. The document below rolls valuations, materials on site, equipment in use, fuel allocated, fuel consumed, and SHEQ incidents onto one page.
         </p>
       </header>
 

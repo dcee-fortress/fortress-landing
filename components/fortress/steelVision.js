@@ -557,10 +557,32 @@ export const updateMasterFromExtraction = (master, extracted, label = 'New drawi
   return next
 }
 
+/**
+ * Parse a drawing data URL. Large PDFs may be stored as a mime stub
+ * (`data:application/pdf;base64,` with empty payload) plus a File / blob URL —
+ * empty base64 is allowed so upload does not throw "Invalid drawing data".
+ */
 const splitDataUrl = (dataUrl) => {
-  const match = String(dataUrl || '').match(/^data:([^;]+);base64,(.+)$/)
+  const raw = String(dataUrl || '').trim()
+  const match = raw.match(/^data:([^;,]+(?:;charset=[^;,]+)?)(;base64)?,([\s\S]*)$/i)
   if (!match) throw new Error('Invalid drawing data')
-  return { mime: match[1], base64: match[2] }
+  const mime = match[1]
+  const isBase64 = Boolean(match[2])
+  const payload = match[3] || ''
+  return {
+    mime,
+    base64: isBase64 ? payload : '',
+    stub: Boolean(isBase64 && !payload && /pdf/i.test(mime)),
+  }
+}
+
+const requirePdfDrawingFile = (drawingFiles, index = 0) => {
+  const file = drawingFiles?.[index]
+  if (file instanceof File && file.size > 0) return file
+  if (file && typeof file.size === 'number' && file.size > 0) return file
+  const err = new Error('PDF drawing bytes are missing. Re-upload the plan and try again.')
+  err.code = 'DRAWING_BYTES_MISSING'
+  throw err
 }
 
 const visionExtractUrl = () => {
@@ -675,7 +697,12 @@ export const uploadVisionPdf = async (file, { signal } = {}) => {
 }
 
 const dataUrlToPdfFile = (dataUrl, fileName) => {
-  const { mime, base64 } = splitDataUrl(dataUrl)
+  const { mime, base64, stub } = splitDataUrl(dataUrl)
+  if (stub || !base64) {
+    const err = new Error('PDF drawing bytes are missing. Re-upload the plan and try again.')
+    err.code = 'DRAWING_BYTES_MISSING'
+    throw err
+  }
   const binary = atob(base64)
   const bytes = new Uint8Array(binary.length)
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
@@ -730,17 +757,19 @@ export const extractSteelScheduleWithGemini = async (
       inputs.push(item)
       continue
     }
-    const { mime } = splitDataUrl(item.dataUrl)
+    const { mime, stub } = splitDataUrl(item.dataUrl)
     if (!/pdf/i.test(mime)) {
       inputs.push(item)
       continue
     }
 
-    const file = drawingFiles?.[index] || dataUrlToPdfFile(item.dataUrl, `drawing-${index + 1}.pdf`)
+    const file = stub
+      ? requirePdfDrawingFile(drawingFiles, index)
+      : drawingFiles?.[index] || dataUrlToPdfFile(item.dataUrl, `drawing-${index + 1}.pdf`)
     const uploaded = await uploadVisionPdf(file, { signal })
     if (uploaded?.fallback) {
       const { pdfFirstPagesAsDataUrls } = await import('./pdfPageImages.js')
-      const pageUrls = await pdfFirstPagesAsDataUrls(file, { maxPages: 2, signal })
+      const pageUrls = await pdfFirstPagesAsDataUrls(file, { maxPages: 4, signal })
       pageUrls.forEach((pageUrl) => inputs.push({ dataUrl: pageUrl }))
       continue
     }
@@ -987,7 +1016,7 @@ export const extractSteelScheduleWithTesseract = async (
   { drawingFiles, fingerprint = '', signal } = {},
 ) => {
   throwIfAborted(signal)
-  const { mime } = splitDataUrl(dataUrl)
+  const { mime, stub } = splitDataUrl(dataUrl)
   let text = ''
   let pageCount = 1
   let cacheKey = fingerprint
@@ -995,7 +1024,9 @@ export const extractSteelScheduleWithTesseract = async (
   if (/pdf/i.test(mime)) {
     const { fingerprintPdfBytes, pdfFirstPagesAsDataUrls } = await import('./pdfPageImages.js')
     const { readCachedPdfOcr, writeCachedPdfOcr } = await import('./pdfOcrCache.js')
-    const file = drawingFiles?.[0] || dataUrlToPdfFile(dataUrl, 'drawing.pdf')
+    const file = stub
+      ? requirePdfDrawingFile(drawingFiles, 0)
+      : drawingFiles?.[0] || dataUrlToPdfFile(dataUrl, 'drawing.pdf')
     if (!cacheKey) cacheKey = await fingerprintPdfBytes(file)
     const cached = await readCachedPdfOcr(cacheKey)
     if (cached?.text) {
@@ -1008,6 +1039,9 @@ export const extractSteelScheduleWithTesseract = async (
       await writeCachedPdfOcr(cacheKey, { text, pageCount, source: 'tesseract' })
     }
   } else {
+    if (stub || !dataUrl || dataUrl.endsWith('base64,')) {
+      throw new Error('Drawing image data is missing. Re-upload the plan and try again.')
+    }
     text = await recognizeImagesWithTesseract([dataUrl], { signal })
   }
 
