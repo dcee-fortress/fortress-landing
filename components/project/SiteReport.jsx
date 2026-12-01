@@ -1,13 +1,13 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import dynamic from "next/dynamic"
+import { startTransition, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import ExportPdfButton from "@/components/project/ExportPdfButton"
 import Icon from "@/components/icon/icon"
 import GoodsReceivedDashboardTable, {
   GOODS_RECEIVED_DASHBOARD_COLUMNS,
 } from "@/components/project/GoodsReceivedDashboardTable"
-import RichTextEditor, { countPlainText } from "@/components/project/RichTextEditor"
 import TableExportButtons from "@/components/project/TableExportButtons"
 import WorkingHoursWeatherCard from "@/components/project/WorkingHoursWeatherCard"
 import { useProjectData } from "@/components/project/ProjectDataProvider"
@@ -25,10 +25,28 @@ import {
   saveSiteReportNotes,
 } from "@/lib/siteReport"
 
+const RichTextEditor = dynamic(
+  () => import("@/components/project/RichTextEditor").then((mod) => mod.default),
+  {
+    ssr: false,
+    loading: () => <div className="h-[720px] animate-pulse rounded-xl bg-zinc-100" />,
+  }
+)
+
 function reportHeading(period, file) {
   if (period === "weekly") return file?.label || "Weekly site report"
   if (period === "monthly") return file?.label || "Monthly site report"
   return `Daily site report — ${formatDayLabelFromId(file?.id) || file?.id || ""}`
+}
+
+function scheduleIdle(run) {
+  if (typeof window === "undefined") return () => {}
+  if (typeof window.requestIdleCallback === "function") {
+    const id = window.requestIdleCallback(run, { timeout: 700 })
+    return () => window.cancelIdleCallback(id)
+  }
+  const id = window.setTimeout(run, 40)
+  return () => window.clearTimeout(id)
 }
 
 export default function SiteReport({ projectName, projectId, period, file }) {
@@ -38,8 +56,13 @@ export default function SiteReport({ projectName, projectId, period, file }) {
   const [notes, setNotes] = useState("")
   const [notesReady, setNotesReady] = useState(false)
   const [storeTick, setStoreTick] = useState(0)
+  const [generated, setGenerated] = useState("")
+  const [bodyReady, setBodyReady] = useState(false)
   const [isExportingPdf, setIsExportingPdf] = useState(false)
   const saveTimer = useRef(null)
+  const buildGenRef = useRef(0)
+  // Stable key — remounting the editor on every grove tick made open feel frozen.
+  const editorKey = `${projectId}-${period}-${fileId}`
 
   useEffect(() => {
     setNotesReady(false)
@@ -58,12 +81,17 @@ export default function SiteReport({ projectName, projectId, period, file }) {
   }, [])
 
   useEffect(() => {
-    const bump = () => setStoreTick((current) => current + 1)
+    let timer = 0
+    const bump = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        setStoreTick((current) => current + 1)
+      }, 450)
+    }
     window.addEventListener("grove-shared-storage-change", bump)
-    window.addEventListener("grove-offline-sync", bump)
     return () => {
+      window.clearTimeout(timer)
       window.removeEventListener("grove-shared-storage-change", bump)
-      window.removeEventListener("grove-offline-sync", bump)
     }
   }, [])
 
@@ -99,17 +127,31 @@ export default function SiteReport({ projectName, projectId, period, file }) {
     return getGoodsReceivedDashboardLinesForDayIds(projectId, dayIds, { combineSimilar: true })
   }, [fileId, hasHydrated, period, projectId, storeTick, version])
 
-  const generated = useMemo(() => {
-    if (!notesReady || !hasHydrated || !fileId) return ""
-    void version
-    void storeTick
-    return buildSiteReportBody(projectId, period, fileId, summary)
-  }, [fileId, hasHydrated, notesReady, period, projectId, storeTick, summary, version])
+  // Paint chrome first; build the heavy multi-table HTML off the critical path.
+  useEffect(() => {
+    if (!notesReady || !hasHydrated || !fileId) {
+      setBodyReady(false)
+      setGenerated("")
+      return undefined
+    }
+
+    setBodyReady(false)
+    const buildId = ++buildGenRef.current
+    const cancelIdle = scheduleIdle(() => {
+      startTransition(() => {
+        if (buildGenRef.current !== buildId) return
+        const next = buildSiteReportBody(projectId, period, fileId, summary, {
+          fuelLines,
+        })
+        if (buildGenRef.current !== buildId) return
+        setGenerated(next)
+        setBodyReady(true)
+      })
+    })
+    return cancelIdle
+  }, [fileId, fuelLines, hasHydrated, notesReady, period, projectId, summary, storeTick, version])
 
   const documentHtml = notesReady ? composeSiteReportDocument(generated, notes) : ""
-  const editorKey = `${projectId}-${period}-${fileId}-body-${generated.length}-${(
-    generated.match(/<td/g) || []
-  ).length}-${fuelLines.length}-${storeTick}-${version}-${generated.slice(0, 120)}`
 
   const handleChange = (html) => {
     const nextNotes = extractSiteReportNotes(html)
@@ -124,6 +166,10 @@ export default function SiteReport({ projectName, projectId, period, file }) {
 
   const handleExportPdf = async (mode = "download") => {
     if (isExportingPdf) return
+    if (!bodyReady) {
+      window.alert("Site report tables are still loading. Try export again in a moment.")
+      return
+    }
     setIsExportingPdf(true)
     try {
       await exportSiteReportPdf({
@@ -156,7 +202,7 @@ export default function SiteReport({ projectName, projectId, period, file }) {
             <Icon name="arrow-left" size={16} />
             Back to {period} site reports
           </Link>
-          {notesReady && hasHydrated ? (
+          {notesReady && hasHydrated && bodyReady ? (
             <ExportPdfButton
               label="Export report"
               disabled={isExportingPdf}
@@ -202,7 +248,7 @@ export default function SiteReport({ projectName, projectId, period, file }) {
       <section className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-4 py-3 md:px-6">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">Site report document</h2>
-          {notesReady && hasHydrated ? (
+          {notesReady && hasHydrated && bodyReady ? (
             <ExportPdfButton
               label="Export report"
               disabled={isExportingPdf}
@@ -212,9 +258,8 @@ export default function SiteReport({ projectName, projectId, period, file }) {
           ) : null}
         </div>
         <div className="p-4 md:p-6">
-          {notesReady && hasHydrated ? (
+          {notesReady && hasHydrated && bodyReady ? (
             <RichTextEditor
-              key={editorKey}
               editorKey={editorKey}
               value={documentHtml}
               onChange={handleChange}
@@ -224,11 +269,18 @@ export default function SiteReport({ projectName, projectId, period, file }) {
               wordExportFileName={`${period}-site-report-${fileId}`}
             />
           ) : (
-            <div className="h-[720px] animate-pulse rounded-xl bg-zinc-100" />
+            <div className="flex h-[720px] flex-col justify-center gap-3 rounded-xl bg-zinc-100 px-6">
+              <div className="h-4 w-40 animate-pulse rounded bg-zinc-200" />
+              <div className="h-3 w-full max-w-xl animate-pulse rounded bg-zinc-200" />
+              <div className="h-3 w-full max-w-lg animate-pulse rounded bg-zinc-200" />
+              <p className="mt-4 text-sm text-zinc-500">Opening site report tables…</p>
+            </div>
           )}
-          <p className="no-print mt-2 text-xs text-zinc-500">
-            {countPlainText(documentHtml)} words. Tables refresh from the site entries. Writing after Notes stays on this report.
-          </p>
+          {bodyReady ? (
+            <p className="no-print mt-2 text-xs text-zinc-500">
+              Tables refresh from site entries. Writing after Notes stays on this report.
+            </p>
+          ) : null}
         </div>
       </section>
     </div>

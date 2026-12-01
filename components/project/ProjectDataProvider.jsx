@@ -60,8 +60,9 @@ function isLightweightDashboardPath(pathname) {
   if (root === "rate-analysis") {
     return parts.length === 1 || parts[1] === "actual-cost"
   }
+  // Site report hub, period lists, and file pages — skip valuation/register bootstrap.
   if (root === "site-reports") {
-    return parts.length <= 2
+    return true
   }
   if (root === "safety-health") {
     if (parts.length === 1) return true
