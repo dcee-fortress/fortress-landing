@@ -348,12 +348,15 @@ function MaterialScheduleEditor({
       )
       const sourceLines = lines.length
         ? lines
-        : [{ plantName: "", fuelPrice: "", plantHire: "", materialDescription: "", materialUnit: "", unitPrice: "" }]
+        : [{ plantName: "", fuelPrice: "", plantHire: "", materialDescription: "", materialUnit: "", unitPrice: "", activityUnit: "" }]
       const leaderId = currentRow?.id || `mat-${Date.now()}`
+      const activityUnit = String(sourceLines[0]?.activityUnit || boqLink?.unit || "").trim()
       const seeds = sourceLines.map((line, index) => ({
         ...createMaterialRow(nextValue, dayId),
         id: index === 0 ? leaderId : `mat-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
         resourceGroupId: leaderId,
+        sourceRowId: line.sourceRowId || "",
+        isGroupTotal: false,
         activityDescription: nextValue,
         ...(boqLink || {}),
         plantName: line.plantName || "",
@@ -362,12 +365,31 @@ function MaterialScheduleEditor({
         materialDescription: line.materialDescription || "",
         materialUnit: line.materialUnit || "",
         unitPrice: line.unitPrice != null && String(line.unitPrice).trim() !== "" ? String(line.unitPrice) : "",
-        fuelAllocated: index === 0 ? currentRow?.fuelAllocated || "" : "",
-        laborCost: index === 0 ? currentRow?.laborCost || "" : "",
+        fuelAllocated: "",
+        laborCost: "",
         materialQty: "",
-        production: index === 0 ? currentRow?.production || "" : "",
-        unit: boqLink?.unit || "",
+        production: "",
+        unit: "",
       }))
+      seeds.push({
+        ...createMaterialRow(nextValue, dayId),
+        id: `${leaderId}-total`,
+        resourceGroupId: leaderId,
+        isGroupTotal: true,
+        activityDescription: nextValue,
+        ...(boqLink || {}),
+        unit: activityUnit,
+        production: currentRow?.production || "",
+        plantName: "",
+        fuelAllocated: "",
+        fuelPrice: "",
+        plantHire: "",
+        laborCost: "",
+        materialDescription: "",
+        materialUnit: "",
+        materialQty: "",
+        unitPrice: "",
+      })
 
       setRows((current) => {
         let insertAt = current.length
@@ -620,7 +642,7 @@ function MaterialScheduleEditor({
           <p className="text-sm text-zinc-500">
             {dayLabel} · {slotLabel}
             {simplifiedEntry
-              ? " · Plant name, fuel price and unit price come from Rate build-up. Fuel allocated, plant hire, labour, material description, unit and material qty are entered here. Costs calculate automatically. Actual rate = total cost ÷ production."
+              ? " · Plant rows and material rows roll in from Rate build-up. Total cost, unit and daily production sit on the Total row. Actual rate = that total cost ÷ production."
               : " · Enter numbers or formulas with figures only, such as =3*4. The answer appears in the cell and is used in rate analysis and the hourly dashboard."}
           </p>
         </header>
@@ -632,7 +654,7 @@ function MaterialScheduleEditor({
             <h2 className="text-lg font-semibold text-zinc-900">{schedule.label} Valuations entry</h2>
             <p className="mt-1 text-sm text-zinc-500">
               {simplifiedEntry
-                ? "Plant name, fuel price and unit price roll from Rate build-up. Edit fuel allocated, plant hire, labour, material description, unit and material qty. Fuel cost, plant cost, material cost and total cost calculate. Actual rate = total cost ÷ production."
+                ? "Each activity brings in its plant and material rows from Rate build-up, including material description and unit. Enter quantities on those rows. Total cost, unit and daily production are on the Total row."
                 : getMaterialFormulaHelpText()}
             </p>
           </div>
@@ -821,8 +843,10 @@ function MaterialScheduleEditor({
                           }`}
                         >
                           {column.key === "activityDescription" ? (
-                            simplifiedEntry && row.resourceGroupId && row.resourceGroupId !== row.id ? (
-                              <div className="px-2 py-1.5 text-sm text-zinc-700">{String(rawValue).trim() || "—"}</div>
+                            simplifiedEntry && row.isGroupTotal ? (
+                              <div className="px-2 py-1.5 text-sm font-semibold text-zinc-900">Total</div>
+                            ) : simplifiedEntry && row.resourceGroupId && row.resourceGroupId !== row.id ? (
+                              <div className="px-2 py-1.5 text-sm text-zinc-400">—</div>
                             ) : (
                             <ActivityDescriptionInput
                               projectId={projectId}
@@ -853,7 +877,21 @@ function MaterialScheduleEditor({
                               placeholder="Add row details"
                               className="w-full resize-y rounded-md border border-zinc-200 bg-white px-2 py-1.5 text-sm leading-snug text-zinc-900 break-words whitespace-pre-wrap outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
                             />
-                          ) : simplifiedEntry && column.key === "plantName" ? (
+                          ) : simplifiedEntry &&
+                            row.isGroupTotal &&
+                            column.key !== "unit" &&
+                            column.key !== "production" &&
+                            column.key !== "totalCost" ? (
+                            <div className="px-2 py-1.5 text-sm text-zinc-400">—</div>
+                          ) : simplifiedEntry &&
+                            !row.isGroupTotal &&
+                            row.resourceGroupId &&
+                            (column.key === "totalCost" || column.key === "unit" || column.key === "production") ? (
+                            <div className="px-2 py-1.5 text-right text-sm text-zinc-400">—</div>
+                          ) : simplifiedEntry &&
+                            (column.key === "plantName" ||
+                              column.key === "materialDescription" ||
+                              column.key === "materialUnit") ? (
                             <div
                               className="min-w-[8rem] rounded bg-zinc-50 px-2 py-1.5 text-sm text-zinc-800"
                               title="Rolls from Rate build-up for this activity"
@@ -877,11 +915,6 @@ function MaterialScheduleEditor({
                             >
                               {String(row[column.key] ?? row.unit ?? "").trim() || "—"}
                             </div>
-                          ) : simplifiedEntry &&
-                            column.key === "production" &&
-                            row.resourceGroupId &&
-                            row.resourceGroupId !== row.id ? (
-                            <div className="px-2 py-1.5 text-right text-sm text-zinc-400">—</div>
                           ) : simplifiedEntry && column.computed ? (
                             <div
                               className="px-2 py-1.5 text-right text-sm font-medium tabular-nums text-zinc-900"
@@ -929,6 +962,7 @@ function MaterialScheduleEditor({
                       )
                     })}
                     <td className="px-3 py-3 text-right">
+                      {row.isGroupTotal ? null : (
                       <button
                         type="button"
                         onClick={() => deleteRow(row.id)}
@@ -937,6 +971,7 @@ function MaterialScheduleEditor({
                       >
                         <Icon name="trash-2" size={16} />
                       </button>
+                      )}
                     </td>
                   </tr>
                   )
