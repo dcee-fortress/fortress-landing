@@ -620,7 +620,7 @@ function MaterialScheduleEditor({
           <p className="text-sm text-zinc-500">
             {dayLabel} · {slotLabel}
             {simplifiedEntry
-              ? " · Choose a BOQ activity. Plant and material rows load from Rate build-up. Fuel, labour, material quantity and daily production are entered here. Costs calculate automatically."
+              ? " · Plant name, fuel price and unit price come from Rate build-up. Fuel allocated, plant hire, labour, material description, unit and material qty are entered here. Costs calculate automatically. Actual rate = total cost ÷ production."
               : " · Enter numbers or formulas with figures only, such as =3*4. The answer appears in the cell and is used in rate analysis and the hourly dashboard."}
           </p>
         </header>
@@ -632,7 +632,7 @@ function MaterialScheduleEditor({
             <h2 className="text-lg font-semibold text-zinc-900">{schedule.label} Valuations entry</h2>
             <p className="mt-1 text-sm text-zinc-500">
               {simplifiedEntry
-                ? "Activity descriptions stay linked to the BOQ. Plant name, fuel price, plant hire, material description and unit price come from Rate build-up."
+                ? "Plant name, fuel price and unit price roll from Rate build-up. Edit fuel allocated, plant hire, labour, material description, unit and material qty. Fuel cost, plant cost, material cost and total cost calculate. Actual rate = total cost ÷ production."
                 : getMaterialFormulaHelpText()}
             </p>
           </div>
@@ -853,26 +853,24 @@ function MaterialScheduleEditor({
                               placeholder="Add row details"
                               className="w-full resize-y rounded-md border border-zinc-200 bg-white px-2 py-1.5 text-sm leading-snug text-zinc-900 break-words whitespace-pre-wrap outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
                             />
-                          ) : simplifiedEntry &&
-                            (column.key === "plantName" ||
-                              column.key === "materialDescription" ||
-                              column.key === "materialUnit") ? (
+                          ) : simplifiedEntry && column.key === "plantName" ? (
                             <div
                               className="min-w-[8rem] rounded bg-zinc-50 px-2 py-1.5 text-sm text-zinc-800"
-                              title="Comes from Rate build-up for this activity"
+                              title="Rolls from Rate build-up for this activity"
                             >
                               {String(rawValue).trim() || "—"}
                             </div>
                           ) : simplifiedEntry &&
-                            (column.key === "fuelPrice" ||
-                              column.key === "plantHire" ||
-                              column.key === "unitPrice") ? (
-                            <div className="rounded bg-zinc-50 px-2 py-1.5 text-right text-sm tabular-nums text-zinc-800">
+                            (column.key === "fuelPrice" || column.key === "unitPrice") ? (
+                            <div
+                              className="rounded bg-zinc-50 px-2 py-1.5 text-right text-sm tabular-nums text-zinc-800"
+                              title="Rolls from Rate build-up for this activity"
+                            >
                               {String(rawValue).trim()
                                 ? formatMaterialCurrencyAmount(Number(String(rawValue).replace(/[^0-9.-]/g, "")))
                                 : "—"}
                             </div>
-                          ) : column.key === "unit" || column.key === "materialUnit" ? (
+                          ) : column.key === "unit" ? (
                             <div
                               className="px-2 py-1.5 text-sm text-zinc-900"
                               title="Unit is taken automatically from the selected BOQ description"
