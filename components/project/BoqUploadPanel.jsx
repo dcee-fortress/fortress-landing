@@ -199,9 +199,7 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
     if (!confirmed) return
 
     // Snapshot this project's rate build-up before BOQ removal so re-upload restores cells.
-    Promise.resolve(
-      rememberRateBuildUpRows(projectId, readActualCostAnalysisRows(projectId))
-    ).catch(() => {})
+    rememberRateBuildUpRows(projectId, readActualCostAnalysisRows(projectId))
 
     const removed = removeProjectBoq(projectId, boq.id)
     if (!removed) {
