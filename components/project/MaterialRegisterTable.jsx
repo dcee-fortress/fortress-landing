@@ -23,6 +23,7 @@ export default function MaterialRegisterTable({
   lines,
   emptyMessage,
   showTotal = true,
+  showEmptyHeader = false,
   rowIdPrefix = "",
   highlightedIndex = null,
 }) {
@@ -34,7 +35,7 @@ export default function MaterialRegisterTable({
       return false
     })
 
-  if (rows.length === 0) {
+  if (rows.length === 0 && !showEmptyHeader) {
     return (
       <p className="px-4 py-8 text-center text-sm text-zinc-500 sm:px-5">
         {emptyMessage || "No entries yet."}
@@ -60,6 +61,13 @@ export default function MaterialRegisterTable({
           </tr>
         </thead>
         <tbody>
+          {rows.length === 0 ? (
+            <tr>
+              <td colSpan={columns.length} className="px-4 py-8 text-center text-sm text-zinc-500">
+                {emptyMessage || "No entries yet."}
+              </td>
+            </tr>
+          ) : null}
           {rows.map((row, index) => (
             <tr
               key={row.id}

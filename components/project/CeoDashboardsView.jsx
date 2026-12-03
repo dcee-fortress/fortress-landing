@@ -1,48 +1,10 @@
 "use client"
 
-import ChoiceCard from "@/components/project/ChoiceCard"
 import Icon from "@/components/icon/icon"
 import Link from "next/link"
-import {
-  getCeoMaterialsOverviewHref,
-  getCeoWorkValuedHref,
-  getCeoWorkersHref,
-  getGoodsReceivedPeriodHref,
-  getProjectHomeHref,
-} from "@/lib/projectRoutes"
-
-function getCeoDashboardItems(projectId) {
-  return [
-    {
-      key: "work-valued",
-      label: "Total work valued",
-      description: "Project to date activities, cost, production and rate",
-      icon: "hard-hat",
-      href: getCeoWorkValuedHref(projectId),
-    },
-    {
-      key: "workers",
-      label: "Total number of workers",
-      description: "Workers on site, admin members and registers",
-      icon: "users",
-      href: getCeoWorkersHref(projectId),
-    },
-    {
-      key: "materials-overview",
-      label: "Materials overview",
-      description: "Material analysis and project to date material on site",
-      icon: "package",
-      href: getCeoMaterialsOverviewHref(projectId),
-    },
-    {
-      key: "fuel-consumed-to-date",
-      label: "Fuel consumed to date",
-      description: "Project to date fuel consumed quantities and costs from every daily entry",
-      icon: "fuel",
-      href: getGoodsReceivedPeriodHref(projectId, "project-to-date"),
-    },
-  ]
-}
+import QsOverviewDashboardView from "@/components/project/QsOverviewDashboardView"
+import SiteControlNav from "@/components/project/SiteControlNav"
+import { getProjectHomeHref } from "@/lib/projectRoutes"
 
 export default function CeoDashboardsView({ projectId, projectName }) {
   return (
@@ -55,30 +17,29 @@ export default function CeoDashboardsView({ projectId, projectName }) {
           <Icon name="arrow-left" size={16} />
           Back to project home
         </Link>
-        <p className="text-sm font-medium uppercase tracking-wide text-zinc-500">Engineering</p>
+        <p className="text-sm font-medium uppercase tracking-wide text-zinc-500">Site control</p>
         <h1
           suppressHydrationWarning
           className="text-2xl font-semibold tracking-tight text-zinc-900 sm:text-3xl lg:text-4xl"
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Executive overview of project performance.
+        <p className="max-w-3xl text-sm text-zinc-500 sm:text-base">
+          Project to date valuations from daily entries. Bill rate and allowable rate come from Rate
+          build-up. Margin % is (bill cost − actual cost) / bill cost × 100. Margin and margin % at
+          15% and below are red. Above 15% is green.
         </p>
       </header>
 
-      <div className="app-choice-grid">
-        {getCeoDashboardItems(projectId).map((item) => (
-          <ChoiceCard
-            key={item.key}
-            href={item.href}
-            icon={item.icon}
-            title={item.label}
-            description={item.description}
-            prefetch={false}
-          />
-        ))}
-      </div>
+      <SiteControlNav projectId={projectId} active="valuations" />
+
+      <QsOverviewDashboardView
+        projectId={projectId}
+        projectName={projectName}
+        period="project-to-date"
+        periodLabel="Project to date"
+        marginOnly
+      />
     </div>
   )
 }

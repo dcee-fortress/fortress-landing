@@ -32,7 +32,7 @@ export default function MaterialScheduleHubView({ projectId, projectName }) {
           {projectName || "Project"}
         </h1>
         <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Open bulk material request, material received, material on site, or material analysis.
+          Open material planned, material received, material on site, or material analysis.
         </p>
       </header>
 
@@ -58,7 +58,7 @@ export default function MaterialScheduleHubView({ projectId, projectName }) {
           href={getMaterialAnalysisHref(projectId)}
           icon="chart-bar"
           title="Material analysis"
-          description="Read-only project to date of material requested, material received, and the balance left."
+          description="Daily and project to date material description, cost planned, cost spent, and cost remaining."
           prefetch={false}
         />
       </div>

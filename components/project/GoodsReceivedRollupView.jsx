@@ -26,6 +26,8 @@ export default function GoodsReceivedRollupView({
   title,
   description,
   mode,
+  hideHeader = false,
+  hideBulkFuelCard = false,
 }) {
   const hasHydrated = useHasHydrated()
   const { version } = useProjects()
@@ -73,6 +75,7 @@ export default function GoodsReceivedRollupView({
 
   return (
     <div className="space-y-6">
+      {hideHeader ? null : (
       <header className="space-y-2">
         <Link
           href={getGoodsReceivedHref(projectId)}
@@ -90,6 +93,7 @@ export default function GoodsReceivedRollupView({
         </h1>
         <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">{description}</p>
       </header>
+      )}
 
       {!hasHydrated ? (
         <p className="text-sm text-zinc-500">Loading…</p>
@@ -114,11 +118,13 @@ export default function GoodsReceivedRollupView({
         <div className="space-y-4">
           {visiblePeriods.map((period) => (
             <section key={period.id} className="space-y-3">
+              {hideBulkFuelCard ? null : (
               <AcquiredGoodsBalanceHeading
                 totalQuantity={period.acquiredTotals?.totalQuantity || 0}
                 totalCost={period.acquiredTotals?.totalCost || 0}
                 periodLabel={period.label}
               />
+              )}
               <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-200 px-4 py-3 sm:px-5">
                   <div>

@@ -37,14 +37,28 @@ export default function MaterialRegisterHubView({ projectId, projectName, kind }
           href={getMaterialRegisterPeriodHref(projectId, kind, "project-to-date")}
           icon="hard-hat"
           title="Project to date"
-          description={`${register.title} totals rolled up from the daily files. ${register.rollupNote}`}
+          description={`${register.title} totals rolled up from every saved daily file. ${register.rollupNote}`}
+          prefetch={false}
+        />
+        <ChoiceCard
+          href={getMaterialRegisterPeriodHref(projectId, kind, "monthly")}
+          icon="calendar-days"
+          title={`Monthly ${register.noun}`}
+          description={`Each month's ${register.noun} added up from the daily files in that month.`}
+          prefetch={false}
+        />
+        <ChoiceCard
+          href={getMaterialRegisterPeriodHref(projectId, kind, "weekly")}
+          icon="calendar-range"
+          title={`Weekly ${register.noun}`}
+          description={`Each week's ${register.noun} added up from the daily files in that week.`}
           prefetch={false}
         />
         <ChoiceCard
           href={getMaterialRegisterPeriodHref(projectId, kind, "daily")}
           icon="clock"
           title={register.dailyTitle}
-          description="Press + to create a daily file, then set its date inside the file"
+          description="Open a saved day or press + to create today's file"
           prefetch={false}
         />
       </div>

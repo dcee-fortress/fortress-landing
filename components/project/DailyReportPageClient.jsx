@@ -34,7 +34,7 @@ export default function DailyReportPageClient({ projectId, dayId }) {
 
   return (
     <div className="app-page-frame text-zinc-900">
-      <div className="mx-auto max-w-6xl">
+      <div className="mx-auto max-w-[1680px]">
         <DailyReport projectName={project.name} projectId={projectId} file={resolvedFile} />
       </div>
     </div>

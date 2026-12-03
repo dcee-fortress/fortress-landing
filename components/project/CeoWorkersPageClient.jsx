@@ -1,18 +1,16 @@
 "use client"
 
 import CumulativePeriodNote from "@/components/project/CumulativePeriodNote"
-import Link from "next/link"
-import Icon from "@/components/icon/icon"
 import CeoFilesToggle from "@/components/project/CeoFilesToggle"
 import ExportPdfButton from "@/components/project/ExportPdfButton"
 import ProjectPageClientShell from "@/components/project/ProjectPageClientShell"
+import SiteControlNav from "@/components/project/SiteControlNav"
 import { useProjects } from "@/components/project/ProjectsProvider"
 import { useHasHydrated } from "@/hooks/useHasHydrated"
 import { getTodayDayId } from "@/lib/dailyFiles"
 import { getInductionRegisterData } from "@/lib/inductionRegisterData"
 import { getPlantOperatorRegisterData } from "@/lib/plantOperatorRegisterData"
 import {
-  getCeoDashboardsHref,
   getInductionRegistersHref,
   getPlantOperatorsHref,
   getSiteStaffRegistersHref,
@@ -155,18 +153,12 @@ function CeoWorkersView({ projectId, projectName }) {
 
   return (
     <div className="space-y-6">
+      <SiteControlNav projectId={projectId} active="workers" />
       <header className="space-y-2">
-        <Link
-          href={getCeoDashboardsHref(projectId)}
-          className="inline-flex items-center gap-1 text-sm font-medium text-zinc-500 transition hover:text-zinc-800"
-        >
-          <Icon name="arrow-left" size={16} />
-          Back to Engineering
-        </Link>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-2">
             <p className="text-sm font-medium uppercase tracking-wide text-zinc-500">
-              Total number of workers
+              Site control · Workers on site
             </p>
             <h1
               suppressHydrationWarning

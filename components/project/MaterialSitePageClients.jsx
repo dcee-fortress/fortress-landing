@@ -49,10 +49,10 @@ export function MaterialSiteDailyPageClient({ projectId }) {
   )
 }
 
-export function MaterialSiteRollupPageClient({ projectId }) {
+export function MaterialSiteRollupPageClient({ projectId, mode = "project-to-date" }) {
   return (
     <Frame>
-      <MaterialSiteRollupView projectId={projectId} projectName={useName(projectId)} />
+      <MaterialSiteRollupView projectId={projectId} projectName={useName(projectId)} mode={mode} />
     </Frame>
   )
 }

@@ -24,6 +24,7 @@ import {
   formatMaterialUnitPriceAmount,
   parsePlantCostAmount,
 } from "@/lib/plantCostCalculations"
+import { extractFuelName, FUEL_NAMES } from "@/lib/fuelNames"
 import { getGoodsReceivedDailyFileHref } from "@/lib/projectRoutes"
 import { useProjects } from "@/components/project/ProjectsProvider"
 
@@ -193,7 +194,7 @@ export default function GoodsReceivedEntryView({ projectId, projectName, dayId }
           {projectName || "Project"}
         </h1>
         <p className="max-w-3xl text-sm text-zinc-500 sm:text-base">
-          {dayLabel} · Write the fuel name as petrol, diesel, oil, or blend. Total cost = quantity
+          {dayLabel} · Fuel name is Blend, Petrol, or Diesel. Total cost = quantity
           of fuel consumed × unit price.
         </p>
       </header>
@@ -252,15 +253,23 @@ export default function GoodsReceivedEntryView({ projectId, projectName, dayId }
                   {...hover.bindRow(row.description, HOVER_LABELS)}
                 >
                   <td className="px-3 py-2">
-                    <MemoryTextInput
-                      multiline
-                      rows={2}
-                      value={row.description}
-                      suggest={suggestFor(row, "description")}
-                      onChange={(value) => updateRow(row.id, "description", value)}
-                      placeholder="Petrol, diesel, oil, or blend"
-                      className="w-full min-w-[14rem] rounded-md border border-zinc-200 px-2 py-1.5 text-sm outline-none focus:border-zinc-400 focus:ring-2 focus:ring-zinc-500/15"
-                    />
+                    <select
+                      aria-label="Fuel name"
+                      value={extractFuelName(row.description)}
+                      onChange={(event) => updateRow(row.id, "description", event.target.value)}
+                      className="w-full min-w-[14rem] rounded-md border border-zinc-200 bg-white px-2 py-1.5 text-sm outline-none focus:border-zinc-400 focus:ring-2 focus:ring-zinc-500/15"
+                    >
+                      <option value="">
+                        {String(row.description || "").trim() && !extractFuelName(row.description)
+                          ? `${String(row.description).trim()} — choose Blend, Petrol, or Diesel`
+                          : "Select fuel"}
+                      </option>
+                      {FUEL_NAMES.map((fuel) => (
+                        <option key={fuel.key} value={fuel.label}>
+                          {fuel.label}
+                        </option>
+                      ))}
+                    </select>
                   </td>
                   <td className="px-3 py-2">
                     <MemoryTextInput

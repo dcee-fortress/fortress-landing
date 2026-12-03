@@ -62,7 +62,7 @@ export function MaterialRegisterDailyPageClient({ projectId, kind }) {
   )
 }
 
-export function MaterialRegisterRollupPageClient({ projectId, kind }) {
+export function MaterialRegisterRollupPageClient({ projectId, kind, mode = "project-to-date" }) {
   const { getProject } = useProjects()
   return (
     <Frame>
@@ -70,6 +70,7 @@ export function MaterialRegisterRollupPageClient({ projectId, kind }) {
         projectId={projectId}
         projectName={getProject(projectId)?.name || ""}
         kind={kind}
+        mode={mode}
       />
     </Frame>
   )

@@ -11,24 +11,28 @@ import GoodsReceivedDashboardTable, {
 import TableExportButtons from "@/components/project/TableExportButtons"
 import { useProjectData } from "@/components/project/ProjectDataProvider"
 import { useHasHydrated } from "@/hooks/useHasHydrated"
+import {
+  getFuelConsumedLines,
+  listCostingDayIds,
+} from "@/lib/dailyProductionCosting"
 import { getGoodsReceivedDashboardLinesForDayIds, getGoodsReceivedDayIds } from "@/lib/goodsReceived"
-import { getMaterialAnalysisRows } from "@/lib/materialSiteStock"
+import { getMaterialScheduleDayIds, getValuationEntryFuelConsumed } from "@/lib/materialSchedule"
+import { getMaterialAnalysisRows, MATERIAL_ANALYSIS_COLUMNS } from "@/lib/materialSiteStock"
 import { getMaterialAnalysisDetailsHref } from "@/lib/projectRoutes"
 import {
   formatQsOverviewCell,
   getQsOverviewHref,
   getQsOverviewPeriodHref,
   getQsOverviewRowsForPeriod,
-  marginToneClass,
+  marginToneClassFromPercent,
   QS_OVERVIEW_COLUMNS,
   summarizeQsOverviewRows,
 } from "@/lib/qsOverview"
 
-const MATERIAL_ANALYSIS_COLUMNS = [
-  { key: "description", label: "Description", align: "left", kind: "text" },
-  { key: "requestedQuantity", label: "Bulk material requested", align: "right", kind: "number" },
-  { key: "receivedQuantity", label: "Cumulative material received", align: "right", kind: "number" },
-  { key: "materialLeft", label: "Balance of material left", align: "right", kind: "number" },
+const VALUATION_FUEL_COLUMNS = [
+  { key: "description", label: "Fuel name", align: "left", kind: "text" },
+  { key: "unit", label: "Unit", align: "left", kind: "text" },
+  { key: "quantity", label: "Quantity of fuel consumed", align: "right", kind: "number" },
 ]
 
 export default function QsOverviewDashboardView({
@@ -37,6 +41,7 @@ export default function QsOverviewDashboardView({
   period,
   fileId,
   periodLabel,
+  marginOnly = false,
 }) {
   const { version } = useProjectData()
   const hasHydrated = useHasHydrated()
@@ -54,12 +59,48 @@ export default function QsOverviewDashboardView({
     return getMaterialAnalysisRows(projectId)
   }, [projectId, version, hasHydrated])
 
-  const fuelLines = useMemo(() => {
+  const fuelView = useMemo(() => {
     void version
-    if (!hasHydrated) return []
-    const dayIds = getGoodsReceivedDayIds(projectId)
-    return getGoodsReceivedDashboardLinesForDayIds(projectId, dayIds, { combineSimilar: true })
+    if (!hasHydrated) return { fromValuations: false, lines: [] }
+    const costingDayIds = new Set(listCostingDayIds(projectId))
+    const entryFuel = getValuationEntryFuelConsumed(projectId, getMaterialScheduleDayIds(projectId))
+    const valuationFuel = [
+      ...entryFuel.lines,
+      ...getFuelConsumedLines(
+        projectId,
+        [...costingDayIds].filter((dayId) => !entryFuel.days.has(dayId))
+      ),
+    ]
+    const goodsDayIds = getGoodsReceivedDayIds(projectId).filter(
+      (dayId) => !costingDayIds.has(dayId) && !entryFuel.days.has(dayId)
+    )
+    const goodsFuel = getGoodsReceivedDashboardLinesForDayIds(projectId, goodsDayIds, {
+      combineSimilar: true,
+    })
+    if (valuationFuel.length === 0) return { fromValuations: false, lines: goodsFuel }
+
+    const byName = new Map()
+    const add = (description, unit, quantity) => {
+      const name = String(description || "Fuel").trim() || "Fuel"
+      const key = name.toLowerCase()
+      const current = byName.get(key) || { description: name, unit: unit || "litres", quantity: 0 }
+      current.quantity += Number(quantity) || 0
+      if (unit) current.unit = unit
+      byName.set(key, current)
+    }
+    for (const line of valuationFuel) add(line.description, line.unit, line.quantity)
+    for (const line of goodsFuel) add(line.description, line.unit, line.quantity)
+    return {
+      fromValuations: true,
+      lines: [...byName.values()].map((row) => ({
+        ...row,
+        id: `fuel-${row.description.toLowerCase()}`,
+      })),
+    }
   }, [projectId, version, hasHydrated])
+
+  const fuelLines = fuelView.lines
+  const fuelColumns = fuelView.fromValuations ? VALUATION_FUEL_COLUMNS : GOODS_RECEIVED_DASHBOARD_COLUMNS
 
   const exportOverviewPdf = async (mode = "download") => {
     const { exportMultiSectionPdf } = await import("@/lib/tableExport")
@@ -67,7 +108,10 @@ export default function QsOverviewDashboardView({
       "@/lib/plantCostCalculations"
     )
 
-    const fuelColumns = GOODS_RECEIVED_DASHBOARD_COLUMNS.map((column) => ({
+    const exportFuelColumns = (fuelView.fromValuations
+      ? VALUATION_FUEL_COLUMNS
+      : GOODS_RECEIVED_DASHBOARD_COLUMNS
+    ).map((column) => ({
       ...column,
       kind:
         column.key === "totalCost"
@@ -111,17 +155,21 @@ export default function QsOverviewDashboardView({
             kind: "text",
             total: false,
           })),
-          rows: materialLines.map((row) => ({
-            ...row,
-            requestedQuantity: formatMaterialAmount(row.requestedQuantity),
-            receivedQuantity: formatMaterialAmount(row.receivedQuantity),
-            materialLeft: formatMaterialAmount(row.materialLeft),
-          })),
+          rows: materialLines.map((row) => {
+            const next = { ...row }
+            for (const column of MATERIAL_ANALYSIS_COLUMNS) {
+              if (column.kind === "number") next[column.key] = formatMaterialAmount(row[column.key])
+              if (column.kind === "money" || column.kind === "computed") {
+                next[column.key] = formatMaterialUnitPriceAmount(row[column.key])
+              }
+            }
+            return next
+          }),
         },
         {
           title: "Project to date fuel consumed",
           showTotal: false,
-          columns: fuelColumns.map((column) => ({
+          columns: exportFuelColumns.map((column) => ({
             ...column,
             kind: "text",
             total: false,
@@ -138,6 +186,7 @@ export default function QsOverviewDashboardView({
 
   return (
     <div className="space-y-8">
+      {marginOnly ? null : (
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-2">
           <Link
@@ -158,9 +207,11 @@ export default function QsOverviewDashboardView({
             {projectName}
           </h1>
           <p className="max-w-3xl text-sm text-zinc-500">
-            Production comes from valuations. Rates come from Rate build up. Actual / bill / allowable
-            cost = each rate × production. Material analysis and project-to-date fuel consumed sit
-            below the margin table.
+            Bill rate and allowable rate come from Rate build-up. Bill cost = production × bill rate.
+            On a daily valuations entry, actual cost is that day's resource total and actual rate is
+            actual cost ÷ production (0 when production is 0). Margin = bill cost − actual cost.
+            Margin % = (bill cost − actual cost) / bill cost × 100. Margin and margin % at 15% and
+            below are shown in red. Above 15% is green.
           </p>
         </div>
         <ExportPdfButton
@@ -169,13 +220,18 @@ export default function QsOverviewDashboardView({
           onShareWhatsApp={() => void exportOverviewPdf("whatsapp")}
         />
       </header>
+      )}
 
       <section className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h2 className="text-lg font-semibold tracking-tight text-zinc-900">QS margin table</h2>
+            <h2 className="text-lg font-semibold tracking-tight text-zinc-900">
+              {marginOnly ? "Project to date valuations" : "QS margin table"}
+            </h2>
             <p className="text-sm text-zinc-500">
-              Activity descriptions with production, rates, costs, and margin for this period.
+              {period === "daily"
+                ? "Activity descriptions with production, rates, costs, and margin for this day."
+                : "Each activity done in this period, with its production and costs added up. Bill cost is that production × the bill rate. Actual rate is actual cost ÷ production. Margin % is (bill cost − actual cost) / bill cost × 100. Margin and margin % at 15% and below are red. Above 15% is green."}
             </p>
           </div>
         </div>
@@ -216,7 +272,7 @@ export default function QsOverviewDashboardView({
                             column.align === "right" ? "text-right tabular-nums" : "text-left"
                           } ${
                             column.key === "margin" || column.key === "marginPercent"
-                              ? marginToneClass(row.margin)
+                              ? marginToneClassFromPercent(row.marginPercent)
                               : "text-zinc-900"
                           }`}
                         >
@@ -237,25 +293,28 @@ export default function QsOverviewDashboardView({
                       {formatQsOverviewCell("production", totals.production)}
                     </td>
                     <td className="border border-zinc-200 px-3 py-3" />
-                    <td className="border border-zinc-200 px-3 py-3 text-right tabular-nums">
-                      {formatQsOverviewCell("allowableCost", totals.allowableCost)}
-                    </td>
                     <td className="border border-zinc-200 px-3 py-3" />
                     <td className="border border-zinc-200 px-3 py-3 text-right tabular-nums">
                       {formatQsOverviewCell("billCost", totals.billCost)}
                     </td>
+                    <td className="border border-zinc-200 px-3 py-3" />
                     <td className="border border-zinc-200 px-3 py-3 text-right tabular-nums">
                       {formatQsOverviewCell("actualCost", totals.actualCost)}
                     </td>
-                    <td className="border border-zinc-200 px-3 py-3" />
                     <td
-                      className={`border border-zinc-200 px-3 py-3 text-right tabular-nums ${marginToneClass(
-                        totals.actualMargin
+                      className={`border border-zinc-200 px-3 py-3 text-right tabular-nums ${marginToneClassFromPercent(
+                        totals.marginPercent
                       )}`}
                     >
-                      {formatQsOverviewCell("margin", totals.actualMargin)}
+                      {formatQsOverviewCell("margin", totals.margin)}
                     </td>
-                    <td className="border border-zinc-200 px-3 py-3" />
+                    <td
+                      className={`border border-zinc-200 px-3 py-3 text-right tabular-nums ${marginToneClassFromPercent(
+                        totals.marginPercent
+                      )}`}
+                    >
+                      {formatQsOverviewCell("marginPercent", totals.marginPercent)}
+                    </td>
                   </tr>
                 </tfoot>
               ) : null}
@@ -264,11 +323,14 @@ export default function QsOverviewDashboardView({
         </div>
       </section>
 
+      {marginOnly ? null : (
+      <>
       <section className="space-y-3">
         <div>
           <h2 className="text-lg font-semibold tracking-tight text-zinc-900">Material analysis</h2>
           <p className="text-sm text-zinc-500">
-            Project-to-date material dashboard — requested, received, and balance left.
+            Material description, cost planned, cost spent, and cost remaining. Cost spent is the
+            material received cost. Cost remaining is cost planned minus cost spent.
           </p>
         </div>
         <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
@@ -287,7 +349,7 @@ export default function QsOverviewDashboardView({
             columns={MATERIAL_ANALYSIS_COLUMNS}
             lines={materialLines}
             showTotal={false}
-            emptyMessage="No bulk material request or material received yet."
+            emptyMessage="No material planned or material received yet."
           />
           <div className="border-t border-zinc-200 px-4 py-4 sm:px-5">
             <Link
@@ -306,27 +368,39 @@ export default function QsOverviewDashboardView({
             Project to date fuel consumed
           </h2>
           <p className="text-sm text-zinc-500">
-            Cumulative fuel consumed dashboard — each fuel name is one line with quantity and total
-            cost.
+            {fuelView.fromValuations
+              ? "Quantity of fuel consumed is the sum of fuel allocated on daily valuations."
+              : "Cumulative fuel consumed from the fuel consumed entry, until daily valuations record fuel allocated."}
           </p>
         </div>
         <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3 sm:px-5">
             <h3 className="text-base font-semibold text-zinc-900">Fuel consumed table</h3>
             <TableExportButtons
-              columns={GOODS_RECEIVED_DASHBOARD_COLUMNS}
+              columns={fuelColumns}
               rows={fuelLines}
               title="Project to date fuel consumed"
               projectName={projectName}
               filename="project-to-date-fuel-consumed"
             />
           </div>
-          <GoodsReceivedDashboardTable
-            lines={fuelLines}
-            emptyMessage="No fuel consumed yet. Add entries on daily fuel consumed."
-          />
+          {fuelView.fromValuations ? (
+            <MaterialRegisterTable
+              columns={VALUATION_FUEL_COLUMNS}
+              lines={fuelLines}
+              showTotal={false}
+              emptyMessage="No fuel allocated on daily valuations yet."
+            />
+          ) : (
+            <GoodsReceivedDashboardTable
+              lines={fuelLines}
+              emptyMessage="No fuel consumed yet. Add entries on daily fuel consumed."
+            />
+          )}
         </div>
       </section>
+      </>
+      )}
     </div>
   )
 }

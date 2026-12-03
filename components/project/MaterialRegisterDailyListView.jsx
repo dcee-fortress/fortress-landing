@@ -133,7 +133,7 @@ export default function MaterialRegisterDailyListView({ projectId, projectName, 
           {projectName || "Project"}
         </h1>
         <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          {`Press + to create today's file. Open the file to change its date and enter the ${register.noun}. Those quantities roll into the daily dashboard and project to date.`}
+          {`Press + to create today's file. Open the file to change its date and enter the ${register.noun}. Those quantities roll into the daily dashboard, weekly, monthly, and project to date.`}
         </p>
       </header>
 

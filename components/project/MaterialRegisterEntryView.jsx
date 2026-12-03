@@ -136,7 +136,7 @@ export default function MaterialRegisterEntryView({ projectId, projectName, dayI
         <p className="max-w-3xl text-sm text-zinc-500 sm:text-base">
           {dayLabel}
           {kind === "request"
-            ? " · Total cost = quantity of material requested × unit price."
+            ? " · Total cost = quantity of material planned × unit price."
             : " · Total cost = quantity received × unit price. Supplier, delivery note, unit price, and total cost stay on this entry."}
         </p>
       </header>

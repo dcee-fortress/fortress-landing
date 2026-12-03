@@ -6,6 +6,7 @@ import Link from "next/link"
 import {
   getMaterialSiteDailyHref,
   getMaterialSiteProjectHref,
+  getMaterialSiteHref,
   getSiteMaterialScheduleHref,
 } from "@/lib/projectRoutes"
 
@@ -39,6 +40,20 @@ export default function MaterialSiteHubView({ projectId, projectName }) {
           icon="hard-hat"
           title="Project to date"
           description="Storeroom quantities, material used, and material left for the whole project. Similar descriptions are one line."
+          prefetch={false}
+        />
+        <ChoiceCard
+          href={`${getMaterialSiteHref(projectId)}/monthly`}
+          icon="calendar-days"
+          title="Monthly material on site"
+          description="Each month's material on site, material used, and material left from the daily files."
+          prefetch={false}
+        />
+        <ChoiceCard
+          href={`${getMaterialSiteHref(projectId)}/weekly`}
+          icon="calendar-range"
+          title="Weekly material on site"
+          description="Each week's material on site, material used, and material left from the daily files."
           prefetch={false}
         />
         <ChoiceCard
