@@ -898,8 +898,12 @@ export const extractSteelScheduleWithGemini = async (
       : drawingFiles?.[index] || dataUrlToPdfFile(item.dataUrl, `drawing-${index + 1}.pdf`)
     const tooBig = drawingLimitWarning(file)
     if (tooBig) return visionWarningSchedule(tooBig)
-    // Page images, not a raw PDF. Column layouts such as D01 keep their tables readable,
-    // and the model does not reject the file type.
+    // A modest PDF is sent as the file itself. Raster pages made column layouts time out
+    // and then fall through to on-device OCR, which cannot read a CAD schedule.
+    if (file.size > 0 && file.size <= 4_000_000) {
+      inputs.push({ dataUrl: await blobToDataUrl(file, 'application/pdf') })
+      continue
+    }
     const { pdfFirstPagesAsDataUrls } = await import('./pdfPageImages.js')
     const pageUrls = await pdfFirstPagesAsDataUrls(file, {
       maxPages: 4,
