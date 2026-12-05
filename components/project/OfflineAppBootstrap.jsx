@@ -14,6 +14,7 @@ import {
   getOfflinePendingCount,
   hasOfflineQueue,
   hydrateOfflineQueueFromIndexedDb,
+  syncOfflineEditsWhenOnline,
 } from "@/lib/offlineSync"
 
 /**
@@ -43,17 +44,28 @@ export default function OfflineAppBootstrap() {
         /* ignore */
       }
     }
+    const syncIfOnline = () => {
+      refresh()
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return
+      syncOfflineEditsWhenOnline()
+    }
+    const onVisible = () => {
+      if (document.visibilityState === "visible") syncIfOnline()
+    }
     refresh()
     rememberPath()
-    window.addEventListener("online", refresh)
+    syncIfOnline()
+    window.addEventListener("online", syncIfOnline)
     window.addEventListener("offline", refresh)
     window.addEventListener("grove-offline-sync", refresh)
     window.addEventListener("popstate", rememberPath)
+    document.addEventListener("visibilitychange", onVisible)
     return () => {
-      window.removeEventListener("online", refresh)
+      window.removeEventListener("online", syncIfOnline)
       window.removeEventListener("offline", refresh)
       window.removeEventListener("grove-offline-sync", refresh)
       window.removeEventListener("popstate", rememberPath)
+      document.removeEventListener("visibilitychange", onVisible)
     }
   }, [])
 
@@ -79,6 +91,7 @@ export default function OfflineAppBootstrap() {
     void hydrateOfflineQueueFromIndexedDb().then(() => {
       setPendingOffline(hasOfflineQueue())
       setPendingCount(getOfflinePendingCount())
+      if (readOnline()) syncOfflineEditsWhenOnline()
     })
     // Migrate legacy site-report notes into the synced grove key once.
     try {
@@ -238,8 +251,8 @@ export default function OfflineAppBootstrap() {
         className="pointer-events-none fixed inset-x-0 top-0 z-[80] bg-emerald-600 px-3 py-1.5 text-center text-xs font-medium text-white"
       >
         {pendingCount > 0
-          ? `${pendingCount} pending sync ${pendingCount === 1 ? "entry" : "entries"} on this phone — tap Sync in the header to upload.`
-          : "Uploading offline edits to the live database (last edit wins)…"}
+          ? `${pendingCount} ${pendingCount === 1 ? "entry" : "entries"} saved offline — uploading now that you are online.`
+          : "Uploading offline edits to the live database…"}
       </div>
     ) : null
 
