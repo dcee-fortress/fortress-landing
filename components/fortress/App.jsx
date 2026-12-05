@@ -23,6 +23,7 @@ import {
   updateMasterFromExtraction,
 } from './steelVision'
 import { RC_COLUMN_DEFAULT_RATES, rcColumnQuote, refreshRcSteelRow, unitWeightForSize } from './rcColumnFormula'
+import { productPricingDefaults, resolveMaterialRate, stockLengthQuantity } from './productPriceList'
 import DrawingChatSession from './DrawingChatSession'
 import { openStoredQuotePdf } from './quotePdf'
 import GateChatSession from './GateChatSession'
@@ -1620,6 +1621,8 @@ const emptyFabPricing = () => ({
   ibrPerM2: '12.00',
   foundationPad: '45',
   lc150PerM: '7.50',
+  // Product Price List (Pricing files/product price list1.xlsx)
+  ...productPricingDefaults(),
   // D01/D02 RC column QS rates (Zim)
   ...RC_COLUMN_DEFAULT_RATES,
   labourPercent: '65',
@@ -1877,13 +1880,20 @@ const structureQuote = (project, pricing = emptyFabPricing()) => {
   const consumablesPercent = pickPercent(project, 'consumablesPercent', pricing.consumablesPercent)
   const marginPercent = pickPercent(project, 'marginPercent', pricing.marginPercent)
   const lines = (project.schedule || []).map((row) => {
-    const rate = moneyAmount(pricing[row.priceKey])
+    const listed = resolveMaterialRate(`${row.role || ''} ${row.section || ''}`, row.priceKey, pricing)
+    const rate = listed.price || moneyAmount(pricing[row.priceKey])
     let amount = 0
     let detail = ''
     if (row.unit === 'm') {
       const meters = moneyAmount(row.meters)
-      amount = meters * rate
-      detail = `${meters.toFixed(2)}m × ${formatPrice(rate)}/m`
+      const stock = stockLengthQuantity(meters, listed.product)
+      if (stock) {
+        amount = stock.quantity * rate
+        detail = `${stock.quantityLabel} × ${formatPrice(rate)}`
+      } else {
+        amount = meters * rate
+        detail = `${meters.toFixed(2)}m × ${formatPrice(rate)}/m`
+      }
     } else if (row.unit === 'kg') {
       const qty = moneyAmount(row.qty)
       const kgEach = moneyAmount(row.kgEach) || 3.14

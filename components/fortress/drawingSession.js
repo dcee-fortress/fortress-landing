@@ -6,6 +6,7 @@
 import { storage } from './storage.js'
 import { unitWeightForSize, normalizeRebarSize } from './rcColumnFormula.js'
 import { formatDrawingScript } from './steelVision.js'
+import { resolveMaterialRate, stockLengthQuantity } from './productPriceList.js'
 
 /** Remembered take-off formulas (system memory) for drawing totals. */
 export const QTY_FORMULA_MEMORY_KEY = 'fortress-fab-qty-formulas-v1'
@@ -385,8 +386,9 @@ export const priceRowsFromSession = ({
   }
 
   return totals.map((row) => {
-    const key = row.priceKey || ''
-    const fallback = key ? money(pricing[key]) : 0
+    const listed = resolveMaterialRate(`${row.material || ''} ${row.description || ''}`, row.priceKey, pricing)
+    const key = listed.priceKey || row.priceKey || ''
+    const fallback = listed.price || (key ? money(pricing[key]) : 0)
     const hasOverride = Object.prototype.hasOwnProperty.call(unitPrices || {}, row.id)
     const raw = hasOverride ? unitPrices[row.id] : undefined
     const unitPriceInput = hasOverride
@@ -398,18 +400,21 @@ export const priceRowsFromSession = ({
         : ''
     const unitPrice = unitPriceInput === '' ? 0 : money(unitPriceInput)
     const lengthM = money(row.lengthM)
-    const totalPrice = round(lengthM * unitPrice, 2)
+    const stock = stockLengthQuantity(lengthM, listed.product)
+    const quantity = stock ? stock.quantity : lengthM
+    const totalPrice = round(quantity * unitPrice, 2)
     return {
       id: row.id,
       material: row.material,
       description: row.description || row.material,
-      quantity: lengthM,
-      quantityLabel: `${round(lengthM, 2)} m`,
-      unit: 'm',
+      quantity,
+      quantityLabel: stock ? stock.quantityLabel : `${round(lengthM, 2)} m`,
+      unit: stock ? 'length' : 'm',
       unitPrice,
       unitPriceInput,
       totalPrice,
       priceKey: key,
+      priceUnit: stock?.priceUnit || listed.product?.unit || '',
       mode: 'length',
     }
   })

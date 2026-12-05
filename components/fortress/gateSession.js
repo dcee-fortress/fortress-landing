@@ -4,6 +4,7 @@
 
 import { storage } from './storage.js'
 import { DEFAULT_BOQ_PERCENTS, computeBoq, isNextCommand } from './drawingSession.js'
+import { resolveMaterialRate, stockLengthQuantity } from './productPriceList.js'
 
 export { isNextCommand, DEFAULT_BOQ_PERCENTS, computeBoq }
 
@@ -596,7 +597,10 @@ export const applyGateLineOverrides = (lines = [], session = {}) => {
 
 export const gatePriceRows = (lines = [], unitPrices = {}, pricing = {}) =>
   lines.map((row) => {
-    const fallback = money(pricing[row.priceKey])
+    const listed = resolveMaterialRate(`${row.material || ''} ${row.description || ''}`, row.priceKey, pricing)
+    const stock = stockLengthQuantity(row.quantity, listed.product)
+    const quantity = stock ? stock.quantity : money(row.quantity)
+    const fallback = listed.price || money(pricing[row.priceKey])
     const hasOverride = Object.prototype.hasOwnProperty.call(unitPrices || {}, row.id)
     const raw = hasOverride ? unitPrices[row.id] : undefined
     // Empty string means user cleared the box — keep it empty (don't snap back to list price).
@@ -608,20 +612,22 @@ export const gatePriceRows = (lines = [], unitPrices = {}, pricing = {}) =>
         ? String(fallback)
         : ''
     const unitPrice = unitPriceInput === '' ? 0 : money(unitPriceInput)
-    const totalPrice = round(money(row.quantity) * unitPrice, 2)
+    const totalPrice = round(quantity * unitPrice, 2)
     return {
       id: row.id,
       material: row.material,
       description: row.description || row.material,
-      quantity: row.quantity,
-      quantityLabel: row.quantityLabel || `${round(row.quantity, 2)} ${row.unitLabel}`,
+      quantity,
+      quantityLabel: stock
+        ? stock.quantityLabel
+        : row.quantityLabel || `${round(row.quantity, 2)} ${row.unitLabel}`,
       unit: row.unit,
       unitLabel: row.unitLabel,
       unitPrice,
       unitPriceInput,
       totalPrice,
-      priceKey: row.priceKey,
-      priceUnit: row.priceUnit,
+      priceKey: listed.priceKey || row.priceKey,
+      priceUnit: stock?.priceUnit || row.priceUnit,
       mode: row.measure === 'area' ? 'area' : 'length',
     }
   })

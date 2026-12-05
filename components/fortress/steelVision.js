@@ -8,6 +8,7 @@ import {
   isRcColumnDrawingType,
   formatRcColumnScript,
 } from './rcColumnFormula.js'
+import { matchProductPrice } from './productPriceList.js'
 
 export const FAB_MASTER_KEY = 'fortress-fab-master-template-v1'
 
@@ -138,6 +139,15 @@ const slugId = (text) =>
 
 export const matchSectionMeta = (size = '', roleHint = '') => {
   const hay = `${roleHint} ${size}`
+  const listed = matchProductPrice(hay)
+  if (listed) {
+    return {
+      priceKey: listed.priceKey,
+      defaultRate: String(listed.price),
+      role: roleHint || listed.name,
+      unit: listed.unit || '',
+    }
+  }
   const hit = SECTION_ALIASES.find((item) => item.test.test(hay) || item.test.test(size))
   if (hit) return hit
   const key = `custom_${slugId(size)}`

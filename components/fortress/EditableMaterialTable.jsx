@@ -276,7 +276,7 @@ export default function EditableMaterialTable({
                   <tr key={row.id}>
                     <td>
                       <strong>{row.description || row.material}</strong>
-                      {mode === 'prices-gate' && row.priceUnit ? (
+                      {(mode === 'prices-gate' || mode === 'prices-length') && row.priceUnit ? (
                         <small>Unit {row.priceUnit}</small>
                       ) : null}
                     </td>
