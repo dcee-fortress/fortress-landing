@@ -58,6 +58,14 @@ const nextConfig = {
       "rodcroft.fortress.vercel.app",
       "rodcroft.vercel.app",
     ]
+    const fortressCeoHosts = [
+      "fortress-zw.vercel.app",
+      "www.fortress-zw.vercel.app",
+      "fortress-zw.com",
+      "www.fortress-zw.com",
+      "fortress-zw.co.zw",
+      "www.fortress-zw.co.zw",
+    ]
     return [
       ...rodcroftHosts.map((host) => ({
         source: "/",
@@ -65,6 +73,20 @@ const nextConfig = {
         destination: "/project/p-1789313935790",
         permanent: false,
       })),
+      ...fortressCeoHosts.flatMap((host) => [
+        {
+          source: "/project/p-1789313935790",
+          has: [{ type: "host", value: host }],
+          destination: "/",
+          permanent: false,
+        },
+        {
+          source: "/project/p-1789313935790/:path*",
+          has: [{ type: "host", value: host }],
+          destination: "/",
+          permanent: false,
+        },
+      ]),
       {
         source: "/favicon.ico",
         destination: "/favicon.svg",
