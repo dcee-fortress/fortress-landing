@@ -44,66 +44,95 @@ function yieldToUi() {
 /**
  * @returns {Promise<string[]>} JPEG data URLs for the first pages
  */
-export async function pdfFirstPagesAsDataUrls(
-  fileOrBlob,
-  { maxPages = DEFAULT_MAX_PAGES, signal, scale = RENDER_SCALE } = {},
-) {
-  if (signal?.aborted) {
-    const err = new Error("Drawing upload cancelled.")
-    err.name = "AbortError"
-    throw err
-  }
-  if (typeof document === "undefined") {
-    throw new Error("PDF page rendering needs a browser.")
-  }
+function abortError() {
+  const err = new Error("Drawing upload cancelled.")
+  err.name = "AbortError"
+  return err
+}
 
+async function openPdf(fileOrBlob, signal) {
+  if (signal?.aborted) throw abortError()
+  if (typeof document === "undefined") return null
   const pdfjs = await loadPdfJs()
   const data = await fileToArrayBuffer(fileOrBlob)
   await yieldToUi()
-
-  // Prefer worker so canvas work stays off the main thread when the browser allows it.
   const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(data),
     disableWorker: false,
     useWorkerFetch: false,
     isEvalSupported: false,
   })
-  const pdf = await loadingTask.promise
-  const pageCount = Math.min(pdf.numPages || 0, Math.max(1, maxPages))
-  const pages = []
+  return loadingTask.promise
+}
 
-  for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
-    if (signal?.aborted) {
-      const err = new Error("Drawing upload cancelled.")
-      err.name = "AbortError"
-      throw err
-    }
-    await yieldToUi()
-    const page = await pdf.getPage(pageNumber)
-    let viewport = page.getViewport({ scale })
-    const longest = Math.max(viewport.width, viewport.height)
-    if (longest > MAX_CANVAS_EDGE) {
-      viewport = page.getViewport({ scale: scale * (MAX_CANVAS_EDGE / longest) })
-    }
-    const canvas = document.createElement("canvas")
-    canvas.width = Math.max(1, Math.ceil(viewport.width))
-    canvas.height = Math.max(1, Math.ceil(viewport.height))
-    const context = canvas.getContext("2d", { willReadFrequently: true, alpha: false })
-    if (context) {
-      context.fillStyle = "#ffffff"
-      context.fillRect(0, 0, canvas.width, canvas.height)
-    }
-    await page.render({ canvasContext: context, viewport, canvas }).promise
-    pages.push(canvas.toDataURL("image/jpeg", 0.82))
-    // Drop canvas pixels ASAP to reduce peak memory on large plans.
-    canvas.width = 0
-    canvas.height = 0
-  }
-
+/** Page count only. Returns 0 when the PDF cannot be opened, instead of throwing. */
+export async function pdfPageCount(fileOrBlob, { signal } = {}) {
+  let pdf = null
   try {
-    await pdf.destroy?.()
-  } catch {
-    /* ignore */
+    pdf = await openPdf(fileOrBlob, signal)
+    return Number(pdf?.numPages) || 0
+  } catch (error) {
+    if (error?.name === "AbortError") throw error
+    return 0
+  } finally {
+    try {
+      await pdf?.destroy?.()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export async function pdfFirstPagesAsDataUrls(
+  fileOrBlob,
+  { maxPages = DEFAULT_MAX_PAGES, signal, scale = RENDER_SCALE } = {},
+) {
+  if (signal?.aborted) throw abortError()
+  if (typeof document === "undefined") return []
+
+  let pdf = null
+  const pages = []
+  try {
+    pdf = await openPdf(fileOrBlob, signal)
+    if (!pdf) return []
+    const pageCount = Math.min(pdf.numPages || 0, Math.max(1, maxPages))
+
+    for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+      if (signal?.aborted) throw abortError()
+      await yieldToUi()
+      try {
+        const page = await pdf.getPage(pageNumber)
+        let viewport = page.getViewport({ scale })
+        const longest = Math.max(viewport.width, viewport.height)
+        if (longest > MAX_CANVAS_EDGE) {
+          viewport = page.getViewport({ scale: scale * (MAX_CANVAS_EDGE / longest) })
+        }
+        const canvas = document.createElement("canvas")
+        canvas.width = Math.max(1, Math.ceil(viewport.width))
+        canvas.height = Math.max(1, Math.ceil(viewport.height))
+        const context = canvas.getContext("2d", { willReadFrequently: true, alpha: false })
+        if (context) {
+          context.fillStyle = "#ffffff"
+          context.fillRect(0, 0, canvas.width, canvas.height)
+        }
+        await page.render({ canvasContext: context, viewport, canvas }).promise
+        pages.push(canvas.toDataURL("image/jpeg", 0.82))
+        canvas.width = 0
+        canvas.height = 0
+      } catch (error) {
+        if (error?.name === "AbortError") throw error
+        /* Skip a page that cannot be drawn. The rest of the file can still be read. */
+      }
+    }
+  } catch (error) {
+    if (error?.name === "AbortError") throw error
+    return pages
+  } finally {
+    try {
+      await pdf?.destroy?.()
+    } catch {
+      /* ignore */
+    }
   }
 
   return pages

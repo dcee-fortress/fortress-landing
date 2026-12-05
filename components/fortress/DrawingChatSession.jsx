@@ -23,8 +23,9 @@ import {
 } from './drawingSession'
 import { looksLikeUserQuestion } from './fabBrain'
 import { safeEvalFormula } from './gateSession'
-import { connectionIsSlow, readOnline } from './offline'
-import { extractSteelSchedule, MAX_VISION_PDF_BYTES } from './steelVision'
+import { readOnline } from './offline'
+import { drawingLimitWarning, extractSteelSchedule } from './steelVision'
+import { exportQuotePdf, openStoredQuotePdf, quotePdfDataUrl } from './quotePdf'
 
 const makeMsg = (role, text) => ({
   id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -91,6 +92,21 @@ export default function DrawingChatSession({
             transportPercent: String(pricing.transportPercent),
           }
         : base
+    // A saved quote opens on the priced BOQ, which is the last page.
+    if (project?.quoteSaved && project?.jobType) {
+      const lines = linesFromSchedule(project.schedule || [], project.jobType, project.gate)
+      return {
+        ...withPercents,
+        phase: 'boq',
+        lines,
+        messages: [
+          makeMsg(
+            'assistant',
+            'Saved quotation. This page is the bill of quantities with materials and prices. Open it again from Projects on the home page.',
+          ),
+        ],
+      }
+    }
     // Resume an already-read drawing (e.g. opened from recent projects).
     if (project?.drawing && project?.jobType) {
       const lines = linesFromSchedule(project.schedule || [], project.jobType, project.gate)
@@ -230,9 +246,8 @@ export default function DrawingChatSession({
     dataUrl,
     { corrections = '', drawingName = '', fingerprint = '', drawingFile = null, signal } = {},
   ) => {
-    // Gemini when online & not crawling; Tesseract locally when offline, slow, or Gemini is down.
-    const preferLocal =
-      !online || !readOnline() || connectionIsSlow() || String(navigator?.connection?.effectiveType || '').includes('2g')
+    // Gemini whenever this device is online. Tesseract runs only offline, or after Gemini fails.
+    const preferLocal = !online || !readOnline()
     patchSession({ busy: true, error: '' })
     pushMessages(
       makeMsg(
@@ -251,6 +266,13 @@ export default function DrawingChatSession({
         signal,
       })
       if (signal?.aborted) return null
+      if (extracted?.source === 'warning') {
+        pushMessages(makeMsg('assistant', extracted.warning))
+        return null
+      }
+      if (extracted?.warning) {
+        pushMessages(makeMsg('assistant', extracted.warning))
+      }
       if (extracted?.needsApiKey || extracted?.offline) {
         pushMessages(
           makeMsg(
@@ -323,8 +345,11 @@ export default function DrawingChatSession({
     patchSession({ busy: true, error: '' })
     pushMessages(makeMsg('user', `Uploaded ${file.name}`))
     try {
-      if (file.size > MAX_VISION_PDF_BYTES) {
-        throw new Error('This file is larger than 50 MB. Split the PDF or compress the image, then try again.')
+      const limit = drawingLimitWarning(file)
+      if (limit) {
+        pushMessages(makeMsg('assistant', limit))
+        patchSession({ busy: false })
+        return
       }
       const kind = file.type.includes('pdf') || /\.pdf$/i.test(file.name) ? 'pdf' : 'image'
       lastDrawingFileRef.current = file
@@ -434,6 +459,7 @@ export default function DrawingChatSession({
       confirmNotes: project.confirmNotes || '',
       descriptionConfirmed: true,
     })
+    derived.schedule = schedule2
     return derived
   }
 
@@ -647,82 +673,22 @@ export default function DrawingChatSession({
     await handleCorrection(text)
   }
 
+  const quotePdfPayload = (derived) => ({
+    title: project.name || 'Fabrication quotation',
+    client: project.client || '',
+    priceRows: derived.priceRows,
+    boq: derived.boq,
+  })
+
   const printBoqPdf = () => {
     const derived = deriveSessionViews(session, project, pricing)
-    const { boq, priceRows } = derived
-    const linesHtml = priceRows
-      .map(
-        (row) =>
-          `<tr><td>${row.description || row.material}</td><td>${row.quantityLabel}</td><td>${Number(
-            row.unitPrice,
-          ).toFixed(2)}</td><td>${Number(row.totalPrice).toFixed(2)}</td></tr>`,
-      )
-      .join('')
-    const title = `BOQ — ${project.name || 'Quote'}`
-    const html = `<!doctype html><html><head><meta charset="utf-8"/><title>${title}</title>
-      <style>
-        body{font-family:Georgia,serif;padding:32px;color:#1c1915}
-        h1{font-size:1.6rem;margin:0 0 8px}
-        h2{font-size:1.05rem;margin:20px 0 8px}
-        table{width:100%;border-collapse:collapse;margin:8px 0 16px}
-        th,td{border-bottom:1px solid #ddd;padding:8px;text-align:left}
-        .sub{font-weight:700}
-        .tot{font-size:1.2rem;margin-top:20px}
-        @media print{body{padding:12px}}
-      </style></head><body>
-      <h1>${project.name || 'Fabrication BOQ'}</h1>
-      <p>${project.client ? `Client: ${project.client}` : ''}</p>
-      <h2>Material cost summary</h2>
-      <table><thead><tr><th>Material</th><th>Qty</th><th>Unit price</th><th>Total</th></tr></thead>
-      <tbody>${linesHtml}
-      <tr class="sub"><td colspan="3">Material cost</td><td>$${boq.materials.toFixed(2)}</td></tr>
-      </tbody></table>
-      <h2>Add-ons</h2>
-      <p>Labour ${boq.labourPercent}%: $${boq.labour.toFixed(2)}</p>
-      <p>Consumables ${boq.consumablesPercent}%: $${boq.consumables.toFixed(2)}</p>
-      <p>Transport ${boq.transportPercent}%: $${boq.transport.toFixed(2)}</p>
-      <p class="tot"><strong>Total estimated price: $${boq.total.toFixed(2)}</strong></p>
-      </body></html>`
-
-    // Hidden iframe print — avoids popup blockers that break window.open('', '_blank').
-    const iframe = document.createElement('iframe')
-    iframe.setAttribute('title', title)
-    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none'
-    document.body.appendChild(iframe)
-    const frameWindow = iframe.contentWindow
-    const frameDoc = frameWindow?.document
-    if (!frameDoc) {
-      document.body.removeChild(iframe)
-      pushMessages(makeMsg('assistant', 'Could not open the print dialog. Try again, or use Save quote first.'))
-      return
+    try {
+      const quotePdfDataUrl = exportQuotePdf(quotePdfPayload(derived))
+      onUpdateProject?.({ quotePdfDataUrl, quotePdfHtml: buildQuotePdfHtml(derived) })
+      pushMessages(makeMsg('assistant', 'Quotation PDF exported and opened.'))
+    } catch {
+      pushMessages(makeMsg('assistant', 'Could not export the PDF. The quote is still on this page.'))
     }
-    frameDoc.open()
-    frameDoc.write(html)
-    frameDoc.close()
-    const cleanup = () => {
-      try {
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe)
-      } catch {
-        /* ignore */
-      }
-    }
-    const runPrint = () => {
-      try {
-        frameWindow.focus()
-        frameWindow.print()
-        pushMessages(
-          makeMsg(
-            'assistant',
-            'Print dialog opened — choose “Save as PDF” (or your PDF printer) to export the BOQ.',
-          ),
-        )
-      } catch {
-        pushMessages(makeMsg('assistant', 'Print failed. Check browser print permissions and try again.'))
-      }
-      setTimeout(cleanup, 1500)
-    }
-    // Give the frame a tick to layout before printing.
-    setTimeout(runPrint, 250)
   }
 
   const openDrawing = () => {
@@ -794,6 +760,12 @@ export default function DrawingChatSession({
   const saveQuote = () => {
     const derived = syncProjectFromViews(session)
     const quotePdfHtml = buildQuotePdfHtml(derived)
+    let storedPdf = project.quotePdfDataUrl || ''
+    try {
+      storedPdf = quotePdfDataUrl(quotePdfPayload(derived))
+    } catch {
+      storedPdf = project.quotePdfDataUrl || ''
+    }
     onPersistPricing?.({
       ...pricingPatchFromUnitPrices(derived.priceRows),
       labourPercent: String(session.labourPercent),
@@ -801,7 +773,8 @@ export default function DrawingChatSession({
       transportPercent: String(session.transportPercent),
       marginPercent: String(session.transportPercent),
     })
-    onUpdateProject?.({ quotePdfHtml })
+    onUpdateProject?.({ quotePdfHtml, quotePdfDataUrl: storedPdf, quoteSaved: true })
+    setSession((prev) => ({ ...prev, phase: 'boq' }))
     onSaveQuote?.({
       kind: project.jobType,
       title: project.name || 'Drawing quote',
@@ -815,6 +788,9 @@ export default function DrawingChatSession({
       consumablesPercent: derived.boq.consumablesPercent,
       transportPercent: derived.boq.transportPercent,
       quotePdfHtml,
+      quotePdfDataUrl: storedPdf,
+      quoteSaved: true,
+      schedule: derived.schedule,
       lines: derived.priceRows.map((row) => ({
         name: row.description || row.material,
         detail: row.quantityLabel,
@@ -822,7 +798,10 @@ export default function DrawingChatSession({
       })),
     })
     pushMessages(
-      makeMsg('assistant', `Quote saved at $${derived.boq.total.toFixed(2)}. Open Documents to view the quotation PDF and drawing.`),
+      makeMsg(
+        'assistant',
+        `Quote saved at $${derived.boq.total.toFixed(2)}. This page is the bill of quantities with materials and prices. Open the same quote from Projects on the home page.`,
+      ),
     )
   }
 
@@ -1050,6 +1029,11 @@ export default function DrawingChatSession({
             }}
             onPrintPdf={printBoqPdf}
             onSave={saveQuote}
+            onOpenSavedPdf={
+              project.quotePdfDataUrl
+                ? () => openStoredQuotePdf(project.quotePdfDataUrl)
+                : undefined
+            }
           />
         ) : null}
       </DrawingExplainPane>

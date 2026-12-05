@@ -20,23 +20,25 @@ const RODCROFT_HOSTS = new Set([
   "rodcroft.vercel.app",
 ])
 
-export default function UnifiedPlatformHome({ initialHost = "" }) {
+export default function UnifiedPlatformHome({ initialHost = "", forceFortress = false }) {
   const host =
     typeof window !== "undefined"
       ? window.location.hostname.toLowerCase()
       : String(initialHost || "").toLowerCase().split(":")[0]
 
-  const localTenant =
-    typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("subdomain")?.toLowerCase()
-      : ""
+  const search =
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null
+  const localTenant = search?.get("subdomain")?.toLowerCase() || ""
+  const showFortress = forceFortress || search?.get("platform") === "fortress"
   const isRodcroftHost =
-    RODCROFT_HOSTS.has(host) ||
-    host === "rodcroft.localhost" ||
-    localTenant === "rodcroft"
+    !showFortress &&
+    (RODCROFT_HOSTS.has(host) ||
+      host === "rodcroft.localhost" ||
+      localTenant === "rodcroft")
   const isLegacyRodcroftDirect =
+    !showFortress &&
     typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).get("mode") === "rodcroft-native"
+    search?.get("mode") === "rodcroft-native"
 
   useEffect(() => {
     if (!isRodcroftHost && !isLegacyRodcroftDirect) return

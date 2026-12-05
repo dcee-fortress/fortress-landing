@@ -33,25 +33,38 @@ async function loadCreateWorker() {
 }
 
 export async function recognizeImagesWithTesseract(imageDataUrls, { signal } = {}) {
-  const createWorker = await loadCreateWorker()
-  const worker = await createWorker("eng", 1, {
-    workerPath: "/tesseract/worker.min.js",
-    corePath: "/tesseract/tesseract-core-simd-lstm.wasm.js",
-    langPath: "/tesseract/lang",
-    workerBlobURL: false,
-    logger: () => {},
-  })
+  let worker = null
   try {
+    const createWorker = await loadCreateWorker()
+    worker = await createWorker("eng", 1, {
+      workerPath: "/tesseract/worker.min.js",
+      corePath: "/tesseract/tesseract-core-simd-lstm.wasm.js",
+      langPath: "/tesseract/lang",
+      workerBlobURL: false,
+      logger: () => {},
+    })
     const chunks = []
     for (const imageUrl of imageDataUrls) {
       throwIfAborted(signal)
-      const {
-        data: { text },
-      } = await worker.recognize(imageUrl)
-      if (text?.trim()) chunks.push(text.trim())
+      try {
+        const {
+          data: { text },
+        } = await worker.recognize(imageUrl)
+        if (text?.trim()) chunks.push(text.trim())
+      } catch (error) {
+        if (error?.name === "AbortError") throw error
+        /* One bad page must not take down the reader. */
+      }
     }
     return chunks.join("\n\n")
+  } catch (error) {
+    if (error?.name === "AbortError") throw error
+    return ""
   } finally {
-    await worker.terminate()
+    try {
+      await worker?.terminate()
+    } catch {
+      /* ignore */
+    }
   }
 }

@@ -4,6 +4,7 @@ export default function BoqSummary({
   onChangePercent,
   onPrintPdf,
   onSave,
+  onOpenSavedPdf,
   projectName = '',
 }) {
   if (!boq) return null
@@ -91,11 +92,16 @@ export default function BoqSummary({
       </p>
       <div className="drawing-boq-actions">
         <button type="button" className="fab-next-btn fab-btn-outline" onClick={() => onPrintPdf?.()}>
-          Save as PDF
+          Export PDF
         </button>
         <button type="button" className="fab-next-btn" onClick={() => onSave?.()}>
           Save quote
         </button>
+        {onOpenSavedPdf ? (
+          <button type="button" className="fab-next-btn fab-btn-outline" onClick={() => onOpenSavedPdf()}>
+            Open PDF of the saved quotation
+          </button>
+        ) : null}
       </div>
     </div>
   )

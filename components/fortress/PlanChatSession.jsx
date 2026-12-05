@@ -23,6 +23,7 @@ import {
   safeEvalFormula,
 } from './planSession'
 import { askFabBrain, looksLikeCalculationQuestion, looksLikeFormulaCorrection } from './fabBrain'
+import { exportQuotePdf, openStoredQuotePdf, quotePdfDataUrl } from './quotePdf'
 
 const makeMsg = (role, text) => ({
   id: `pmsg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -52,7 +53,15 @@ export default function PlanChatSession({
       ...base,
       lines,
       explanation,
-      messages: [makeMsg('assistant', explanation)],
+      phase: project?.quoteSaved ? 'boq' : base.phase,
+      messages: [
+        makeMsg(
+          'assistant',
+          project?.quoteSaved
+            ? 'Saved quotation. This page is the bill of quantities with materials and prices.'
+            : explanation,
+        ),
+      ],
     }
   })
 
@@ -237,50 +246,23 @@ export default function PlanChatSession({
     await handleSuggestion(text)
   }
 
+  const quotePdfPayload = (derived) => ({
+    title: project.name || `${title} quotation`,
+    client: project.client || '',
+    subtitle: title,
+    priceRows: derived.priceRows,
+    boq: derived.boq,
+  })
+
   const printBoqPdf = () => {
     const derived = derivePlanViews(session, kind, draft, pricing)
-    const { boq, priceRows } = derived
-    const linesHtml = priceRows
-      .map(
-        (row) =>
-          `<tr><td>${row.material}</td><td>${row.quantityLabel}</td><td>${Number(row.unitPrice).toFixed(
-            2,
-          )}</td><td>${Number(row.totalPrice).toFixed(2)}</td></tr>`,
-      )
-      .join('')
-    const html = `<!doctype html><html><head><meta charset="utf-8"/><title>${title} BOQ — ${
-      project.name || 'Quote'
-    }</title>
-      <style>
-        body{font-family:Georgia,serif;padding:24px;color:#1c1915}
-        table{width:100%;border-collapse:collapse;margin:16px 0}
-        th,td{border:1px solid #ccc;padding:8px;text-align:left}
-        h1{font-size:1.4rem}
-      </style></head><body>
-      <h1>${project.name || title}</h1>
-      <p>${title} · client ${project.client || '—'}</p>
-      <table><thead><tr><th>Material</th><th>Qty</th><th>Unit $</th><th>Total $</th></tr></thead>
-      <tbody>${linesHtml}</tbody></table>
-      <p>Materials $${boq.materials.toFixed(2)} · Labour $${boq.labour.toFixed(2)} ·
-      Consumables $${boq.consumables.toFixed(2)} · Transport $${boq.transport.toFixed(2)}</p>
-      <p><strong>Total $${boq.total.toFixed(2)}</strong></p>
-      </body></html>`
-    const iframe = document.createElement('iframe')
-    iframe.style.position = 'fixed'
-    iframe.style.right = '0'
-    iframe.style.bottom = '0'
-    iframe.style.width = '0'
-    iframe.style.height = '0'
-    iframe.style.border = '0'
-    document.body.appendChild(iframe)
-    const doc = iframe.contentWindow?.document
-    if (!doc) return
-    doc.open()
-    doc.write(html)
-    doc.close()
-    iframe.contentWindow?.focus()
-    iframe.contentWindow?.print()
-    setTimeout(() => iframe.remove(), 1000)
+    try {
+      const storedPdf = exportQuotePdf(quotePdfPayload(derived))
+      onUpdateProject?.({ quotePdfDataUrl: storedPdf })
+      pushMessages(makeMsg('assistant', 'Quotation PDF exported and opened.'))
+    } catch {
+      pushMessages(makeMsg('assistant', 'Could not export the PDF. The quote is still on this page.'))
+    }
   }
 
   const saveQuote = () => {
@@ -292,10 +274,20 @@ export default function PlanChatSession({
       transportPercent: String(session.transportPercent),
       marginPercent: String(session.transportPercent),
     })
+    let storedPdf = project.quotePdfDataUrl || ''
+    try {
+      storedPdf = quotePdfDataUrl(quotePdfPayload(derived))
+    } catch {
+      storedPdf = project.quotePdfDataUrl || ''
+    }
+    onUpdateProject?.({ quotePdfDataUrl: storedPdf, quoteSaved: true })
+    setSession((prev) => ({ ...prev, phase: 'boq' }))
     onSaveQuote?.({
       kind,
       title: project.name || `${title} quote`,
       client: project.client,
+      quotePdfDataUrl: storedPdf,
+      quoteSaved: true,
       total: derived.boq.total,
       materials: derived.boq.materials,
       labour: derived.boq.labour,
@@ -310,7 +302,12 @@ export default function PlanChatSession({
         cost: row.totalPrice,
       })),
     })
-    pushMessages(makeMsg('assistant', `Quote saved at $${derived.boq.total.toFixed(2)}.`))
+    pushMessages(
+      makeMsg(
+        'assistant',
+        `Quote saved at $${derived.boq.total.toFixed(2)}. This page is the bill of quantities with materials and prices. Open it again from Projects on the home page.`,
+      ),
+    )
   }
 
   const phase = session.phase
@@ -432,6 +429,9 @@ export default function PlanChatSession({
             }}
             onPrintPdf={printBoqPdf}
             onSave={saveQuote}
+            onOpenSavedPdf={
+              project.quotePdfDataUrl ? () => openStoredQuotePdf(project.quotePdfDataUrl) : undefined
+            }
           />
         ) : null}
       </DrawingExplainPane>

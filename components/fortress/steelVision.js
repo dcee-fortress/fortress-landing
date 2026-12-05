@@ -611,7 +611,68 @@ const visionUploadChunkUrl = () => {
 }
 
 export const MAX_VISION_PDF_BYTES = 50 * 1024 * 1024
+/** Gemini File API accepts one PDF up to this many pages. Past that, warn and do not send it. */
+export const MAX_GEMINI_PDF_PAGES = 1000
+/** Keeps the photo's data URL under the vision server's inline size cap. */
+export const MAX_VISION_IMAGE_BYTES = 8 * 1024 * 1024
 const VISION_PDF_CHUNK_BYTES = 4 * 1024 * 1024
+const TESSERACT_PDF_PAGES = 4
+
+const emptyVisionBuckets = () => ({
+  columns: [],
+  rafters: [],
+  purlins: [],
+  girts: [],
+  braces: [],
+  plates: [],
+  bolts: [],
+  other: [],
+})
+
+/** A finished read that did not throw. The screen shows `warning` and stays open. */
+export const visionWarningSchedule = (warning) => ({
+  drawing_type: 'unknown',
+  source: 'warning',
+  warning: String(warning || 'This drawing could not be read. The app is still open.'),
+  notes: String(warning || ''),
+  building: { length_m: null, width_m: null, height_m: null, name: null },
+  gate: null,
+  ...emptyVisionBuckets(),
+})
+
+export const drawingLimitWarning = (file) => {
+  if (!file || typeof file.size !== 'number') return ''
+  const isPdf = /pdf/i.test(file.type || '') || /\.pdf$/i.test(file.name || '')
+  if (isPdf && file.size > MAX_VISION_PDF_BYTES) {
+    return 'This PDF is larger than 50 MB. Gemini and on-device reading stop there so the app does not crash. Split or compress the PDF, then upload again.'
+  }
+  if (!isPdf && file.size > MAX_VISION_IMAGE_BYTES) {
+    return 'This photo is larger than 8 MB. Gemini reads photos up to 8 MB so the page stays open. Compress the image and upload again.'
+  }
+  return ''
+}
+
+const isCapacityError = (error, payload = null) => {
+  const msg = String(error?.message || payload?.error || '')
+  return (
+    error?.status === 413 ||
+    error?.code === 'FILE_TOO_LARGE' ||
+    payload?.status === 413 ||
+    /too large|50 MB|8 MB|1000 pages|fewer PDF pages|payload size|exceeds the maximum/i.test(msg)
+  )
+}
+
+const friendlyReadError = (error) => {
+  const msg = String(error?.message || '')
+  if (/invalid code length|unexpected end of file|traineddata|gunzip/i.test(msg)) {
+    return 'On-device reading could not open this drawing. Upload a clearer PDF or photo. The app is still open.'
+  }
+  if (isCapacityError(error)) return msg
+  if (!msg || msg === 'Google unreachable' || msg === 'Vision server failed') {
+    return 'Gemini could not read this drawing, and on-device reading could not finish it either. Try a smaller PDF or a clearer photo. The app is still open.'
+  }
+  return `${msg} The app is still open.`
+}
 
 const throwIfAborted = (signal) => {
   if (signal?.aborted) {
@@ -759,6 +820,11 @@ export const extractSteelScheduleWithGemini = async (
     }
     const { mime, stub } = splitDataUrl(item.dataUrl)
     if (!/pdf/i.test(mime)) {
+      if (String(item.dataUrl || '').length > 12_000_000) {
+        return visionWarningSchedule(
+          'This photo is too large for Gemini. Compress it to under 8 MB and upload again. The app is still open.',
+        )
+      }
       inputs.push(item)
       continue
     }
@@ -766,10 +832,23 @@ export const extractSteelScheduleWithGemini = async (
     const file = stub
       ? requirePdfDrawingFile(drawingFiles, index)
       : drawingFiles?.[index] || dataUrlToPdfFile(item.dataUrl, `drawing-${index + 1}.pdf`)
+    const tooBig = drawingLimitWarning(file)
+    if (tooBig) return visionWarningSchedule(tooBig)
+    const { pdfPageCount, pdfFirstPagesAsDataUrls } = await import('./pdfPageImages.js')
+    const pageCount = await pdfPageCount(file, { signal })
+    if (pageCount > MAX_GEMINI_PDF_PAGES) {
+      return visionWarningSchedule(
+        `This PDF has ${pageCount} pages. Gemini reads up to ${MAX_GEMINI_PDF_PAGES} pages in one file. Split it into smaller PDFs and upload again. The app is still open.`,
+      )
+    }
     const uploaded = await uploadVisionPdf(file, { signal })
     if (uploaded?.fallback) {
-      const { pdfFirstPagesAsDataUrls } = await import('./pdfPageImages.js')
-      const pageUrls = await pdfFirstPagesAsDataUrls(file, { maxPages: 4, signal })
+      const pageUrls = await pdfFirstPagesAsDataUrls(file, { maxPages: TESSERACT_PDF_PAGES, signal })
+      if (!pageUrls.length) {
+        return visionWarningSchedule(
+          'Gemini could not take this PDF, and its pages could not be opened on this device. Try a smaller or clearer file. The app is still open.',
+        )
+      }
       pageUrls.forEach((pageUrl) => inputs.push({ dataUrl: pageUrl }))
       continue
     }
@@ -796,6 +875,12 @@ export const extractSteelScheduleWithGemini = async (
     throw unreachable
   }
   if (!response.ok) {
+    if (isCapacityError(null, payload) || response.status === 413) {
+      return visionWarningSchedule(
+        payload?.error ||
+          'This drawing is larger than Gemini can read in one go. Use a smaller photo or fewer PDF pages. The app is still open.',
+      )
+    }
     const err = new Error(payload?.error || 'Vision server failed')
     if (shouldFallbackToTesseract(err, payload)) {
       err.fallback = true
@@ -804,7 +889,11 @@ export const extractSteelScheduleWithGemini = async (
     }
     throw err
   }
-  if (!payload?.schedule) throw new Error('Vision server returned no schedule')
+  if (!payload?.schedule) {
+    return visionWarningSchedule(
+      'Gemini did not return a take-off for this drawing. You can mark it as a gate or steel structure and continue. The app is still open.',
+    )
+  }
   return payload.schedule
 }
 
@@ -978,8 +1067,8 @@ export const parseSteelScheduleFromOcrText = (rawText = '') => {
         notes: 'Gate / burglar detected on-device. Confirm opening size, type, and design.',
       }
     }
-    throw new Error(
-      'Tesseract could not find steel sizes in this drawing. Use a clearer photo of the schedule table, or try free Gemini.',
+    return visionWarningSchedule(
+      'On-device reading could not find steel sizes in this drawing. Use a clearer photo of the schedule, or upload it again while online so Gemini can read it. The app is still open.',
     )
   }
 
@@ -1033,49 +1122,46 @@ export const extractSteelScheduleWithTesseract = async (
       text = cached.text
       pageCount = cached.pageCount || 2
     } else {
-      const pages = await pdfFirstPagesAsDataUrls(file, { maxPages: 4, signal })
+      const { pdfPageCount } = await import('./pdfPageImages.js')
+      const totalPages = await pdfPageCount(file, { signal })
+      const pages = await pdfFirstPagesAsDataUrls(file, { maxPages: TESSERACT_PDF_PAGES, signal })
+      if (!pages.length) {
+        return visionWarningSchedule(
+          'On-device reading could not open this PDF. Upload a clearer file, or try again online so Gemini can read it. The app is still open.',
+        )
+      }
       pageCount = pages.length
       text = await recognizeImagesWithTesseract(pages, { signal })
+      if (totalPages > TESSERACT_PDF_PAGES) {
+        text = `${text}\n\n[Only the first ${TESSERACT_PDF_PAGES} of ${totalPages} pages were read on this device.]`
+      }
       await writeCachedPdfOcr(cacheKey, { text, pageCount, source: 'tesseract' })
     }
   } else {
     if (stub || !dataUrl || dataUrl.endsWith('base64,')) {
-      throw new Error('Drawing image data is missing. Re-upload the plan and try again.')
+      return visionWarningSchedule('Drawing image data is missing. Re-upload the plan and try again. The app is still open.')
     }
     text = await recognizeImagesWithTesseract([dataUrl], { signal })
   }
 
-  try {
-    const schedule = parseSteelScheduleFromOcrText(text)
-    return {
-      ...schedule,
-      notes: `${schedule.notes || ''} On-device OCR (Tesseract) — same take-off logic as cloud vision; check quantities against the drawing.`.trim(),
-      source: schedule.source || 'schedule_read',
-      offline: true,
-    }
-  } catch (error) {
-    // Still return a usable empty-ish structure so the calculator can continue.
-    const drawing_type = inferDrawingTypeFromText(text)
-    if (GATE_DRAWING_TYPES.has(drawing_type)) {
-      return {
-        drawing_type,
-        source: 'schedule_read',
-        offline: true,
-        building: { length_m: null, width_m: null, height_m: null, name: null },
-        gate: { width_m: null, height_m: null, gate_type: null, design: null },
-        columns: [],
-        rafters: [],
-        purlins: [],
-        girts: [],
-        braces: [],
-        plates: [],
-        bolts: [],
-        other: [],
-        notes:
-          'Offline OCR ran without Google. Confirm opening size, type, and design — text was hard to read.',
-      }
-    }
-    throw error
+  if (!String(text || '').trim()) {
+    return visionWarningSchedule(
+      'On-device reading could not read any text from this drawing. Try a clearer photo, or upload again online so Gemini can read it. The app is still open.',
+    )
+  }
+
+  const schedule = parseSteelScheduleFromOcrText(text)
+  if (schedule?.source === 'warning') return schedule
+  const pageNote =
+    pageCount > 0 && /Only the first/.test(text)
+      ? ` Only the first ${TESSERACT_PDF_PAGES} pages were read on this device.`
+      : ''
+  return {
+    ...schedule,
+    notes: `${schedule.notes || ''} On-device OCR (Tesseract) — same take-off logic as cloud vision; check quantities against the drawing.${pageNote}`.trim(),
+    source: schedule.source || 'schedule_read',
+    offline: true,
+    warning: pageNote.trim() || undefined,
   }
 }
 
@@ -1084,33 +1170,36 @@ export const extractSteelSchedule = async (
   { provider = 'tesseract', corrections = '', drawingFiles, fingerprint, signal } = {},
 ) => {
   const mode = provider === 'openai' ? 'gemini' : provider || 'tesseract'
-  if (mode === 'tesseract') {
-    return extractSteelScheduleWithTesseract(dataUrl, { drawingFiles, fingerprint, signal })
-  }
+  const limit = drawingLimitWarning(drawingFiles?.[0])
+  if (limit) return visionWarningSchedule(limit)
+
   try {
-    return await extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal })
-  } catch (error) {
-    if (error?.name === 'AbortError') throw error
-    // Gemini / Google down / missing key / model retired → on-device Tesseract.
-    if (shouldFallbackToTesseract(error)) {
-      try {
+    if (mode === 'tesseract') {
+      return await extractSteelScheduleWithTesseract(dataUrl, { drawingFiles, fingerprint, signal })
+    }
+    try {
+      return await extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal })
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error
+      if (isCapacityError(error)) return visionWarningSchedule(friendlyReadError(error))
+      // Gemini / Google down / missing key / model retired → on-device Tesseract.
+      if (shouldFallbackToTesseract(error)) {
         const schedule = await extractSteelScheduleWithTesseract(dataUrl, {
           drawingFiles,
           fingerprint,
           signal,
         })
+        if (schedule?.source === 'warning') return schedule
         if (error?.needsApiKey || error?.code === 'GEMINI_NOT_CONFIGURED') {
           schedule.needsApiKey = true
           schedule.notes = `${schedule.notes || ''} Add a Gemini API key for cloud vision; OCR ran locally for now.`.trim()
         }
         return schedule
-      } catch (ocrError) {
-        if (ocrError?.name === 'AbortError') throw ocrError
-        // Prefer a clear OCR error; keep Gemini context if OCR never started.
-        ocrError.needsApiKey = Boolean(error?.needsApiKey || error?.code === 'GEMINI_NOT_CONFIGURED')
-        throw ocrError
       }
+      return visionWarningSchedule(friendlyReadError(error))
     }
-    throw error
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error
+    return visionWarningSchedule(friendlyReadError(error))
   }
 }

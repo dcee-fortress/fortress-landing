@@ -26,6 +26,7 @@ import {
   safeEvalFormula,
 } from './gateSession'
 import { askFabBrain, looksLikeCalculationQuestion, looksLikeFormulaCorrection } from './fabBrain'
+import { exportQuotePdf, openStoredQuotePdf, quotePdfDataUrl } from './quotePdf'
 
 const makeMsg = (role, text) => ({
   id: `gmsg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -55,7 +56,15 @@ export default function GateChatSession({
       ...base,
       lines,
       explanation,
-      messages: [makeMsg('assistant', explanation)],
+      phase: project?.quoteSaved ? 'boq' : base.phase,
+      messages: [
+        makeMsg(
+          'assistant',
+          project?.quoteSaved
+            ? 'Saved quotation. This page is the bill of quantities with materials and prices.'
+            : explanation,
+        ),
+      ],
     }
   })
 
@@ -285,62 +294,23 @@ export default function GateChatSession({
     await handleSuggestion(text)
   }
 
+  const quotePdfPayload = (derived) => ({
+    title: project.name || 'Gate quotation',
+    client: project.client || '',
+    subtitle: `${gateTypeLabel(gate.gateType)} · ${gateDesignLabel(gate.design)} · ${gate.width || '—'}m × ${gate.height || '—'}m`,
+    priceRows: derived.priceRows,
+    boq: derived.boq,
+  })
+
   const printBoqPdf = () => {
     const derived = deriveGateViews(session, gate, pricing)
-    const { boq, priceRows } = derived
-    const linesHtml = priceRows
-      .map(
-        (row) =>
-          `<tr><td>${row.material}</td><td>${row.quantityLabel}</td><td>${Number(row.unitPrice).toFixed(
-            2,
-          )}</td><td>${Number(row.totalPrice).toFixed(2)}</td></tr>`,
-      )
-      .join('')
-    const html = `<!doctype html><html><head><meta charset="utf-8"/><title>Gate BOQ — ${
-      project.name || 'Quote'
-    }</title>
-      <style>
-        body{font-family:Georgia,serif;padding:32px;color:#1c1915}
-        h1{font-size:1.6rem} h2{font-size:1.05rem;margin-top:20px}
-        table{width:100%;border-collapse:collapse;margin:8px 0 16px}
-        th,td{border-bottom:1px solid #ddd;padding:8px;text-align:left}
-        .sub{font-weight:700}.tot{font-size:1.2rem;margin-top:20px}
-      </style></head><body>
-      <h1>${project.name || 'Gate BOQ'}</h1>
-      <p>${gateTypeLabel(gate.gateType)} · ${gateDesignLabel(gate.design)} · ${gate.width || '—'}m × ${
-      gate.height || '—'
-    }m</p>
-      <h2>Material cost summary</h2>
-      <table><thead><tr><th>Material</th><th>Qty</th><th>Unit</th><th>Total</th></tr></thead>
-      <tbody>${linesHtml}
-      <tr class="sub"><td colspan="3">Material cost</td><td>$${boq.materials.toFixed(2)}</td></tr>
-      </tbody></table>
-      <h2>Add-ons</h2>
-      <p>Labour ${boq.labourPercent}%: $${boq.labour.toFixed(2)}</p>
-      <p>Consumables ${boq.consumablesPercent}%: $${boq.consumables.toFixed(2)}</p>
-      <p>Transport ${boq.transportPercent}%: $${boq.transport.toFixed(2)}</p>
-      <p class="tot"><strong>Total estimated price: $${boq.total.toFixed(2)}</strong></p>
-      </body></html>`
-    const iframe = document.createElement('iframe')
-    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0'
-    document.body.appendChild(iframe)
-    const doc = iframe.contentWindow?.document
-    if (!doc) return
-    doc.open()
-    doc.write(html)
-    doc.close()
-    setTimeout(() => {
-      try {
-        iframe.contentWindow.focus()
-        iframe.contentWindow.print()
-        pushMessages(
-          makeMsg('assistant', 'Print dialog opened — choose Save as PDF to export the BOQ.'),
-        )
-      } catch {
-        /* ignore */
-      }
-      setTimeout(() => iframe.remove(), 1500)
-    }, 250)
+    try {
+      const storedPdf = exportQuotePdf(quotePdfPayload(derived))
+      onUpdateProject?.({ quotePdfDataUrl: storedPdf })
+      pushMessages(makeMsg('assistant', 'Quotation PDF exported and opened.'))
+    } catch {
+      pushMessages(makeMsg('assistant', 'Could not export the PDF. The quote is still on this page.'))
+    }
   }
 
   const saveQuote = () => {
@@ -353,10 +323,20 @@ export default function GateChatSession({
       transportPercent: String(session.transportPercent),
       marginPercent: String(session.transportPercent),
     })
+    let storedPdf = project.quotePdfDataUrl || ''
+    try {
+      storedPdf = quotePdfDataUrl(quotePdfPayload(derived))
+    } catch {
+      storedPdf = project.quotePdfDataUrl || ''
+    }
+    onUpdateProject?.({ quotePdfDataUrl: storedPdf, quoteSaved: true })
+    setSession((prev) => ({ ...prev, phase: 'boq' }))
     onSaveQuote?.({
       kind: 'gate',
       title: project.name || 'Gate quote',
       client: project.client,
+      quotePdfDataUrl: storedPdf,
+      quoteSaved: true,
       total: derived.boq.total,
       materials: derived.boq.materials,
       labour: derived.boq.labour,
@@ -371,7 +351,12 @@ export default function GateChatSession({
         cost: row.totalPrice,
       })),
     })
-    pushMessages(makeMsg('assistant', `Quote saved at $${derived.boq.total.toFixed(2)}.`))
+    pushMessages(
+      makeMsg(
+        'assistant',
+        `Quote saved at $${derived.boq.total.toFixed(2)}. This page is the bill of quantities with materials and prices. Open it again from Projects on the home page.`,
+      ),
+    )
   }
 
   const phase = session.phase
@@ -491,6 +476,9 @@ export default function GateChatSession({
             }}
             onPrintPdf={printBoqPdf}
             onSave={saveQuote}
+            onOpenSavedPdf={
+              project.quotePdfDataUrl ? () => openStoredQuotePdf(project.quotePdfDataUrl) : undefined
+            }
           />
         ) : null}
       </DrawingExplainPane>

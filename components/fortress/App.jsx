@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
-import { NETWORK_ACTIONS, connectionIsSlow, offlineActionMessage, readOnline } from './offline'
+import { NETWORK_ACTIONS, offlineActionMessage, readOnline } from './offline'
 import { storage } from './storage'
 import {
   fetchLiveFeed,
@@ -8,13 +8,13 @@ import {
   publishLiveUpload,
 } from './liveFeed'
 import {
+  drawingLimitWarning,
   drawingNatureKey,
   extractSteelSchedule,
   findNaturePriceMemory,
   formatDrawingScript,
   jobTypeFromDrawingType,
   loadMasterTemplate,
-  MAX_VISION_PDF_BYTES,
   mergeScheduleWithExtraction,
   normalizeGateDesign,
   normalizeGateType,
@@ -24,6 +24,7 @@ import {
 } from './steelVision'
 import { RC_COLUMN_DEFAULT_RATES, rcColumnQuote, refreshRcSteelRow, unitWeightForSize } from './rcColumnFormula'
 import DrawingChatSession from './DrawingChatSession'
+import { openStoredQuotePdf } from './quotePdf'
 import GateChatSession from './GateChatSession'
 import PlanChatSession from './PlanChatSession'
 import RodcroftTemplate from './RodcroftTemplate'
@@ -1626,7 +1627,7 @@ const emptyFabPricing = () => ({
   marginPercent: '30',
   transportPercent: DEFAULT_BOQ_PERCENTS.transportPercent,
   whatsapp: '',
-  visionProvider: 'tesseract',
+  visionProvider: 'gemini',
 })
 const emptyDrawingDraft = () => ({
   photo: '',
@@ -1685,6 +1686,8 @@ const emptyProject = () => ({
   transportPercent: '',
   quoteTotal: 0,
   quotePdfHtml: '',
+  quotePdfDataUrl: '',
+  quoteSaved: false,
   at: 0,
 })
 
@@ -1742,10 +1745,8 @@ const yieldToUi = () =>
     }
   })
 
-const preferLocalVision = () =>
-  !readOnline() ||
-  connectionIsSlow() ||
-  String(navigator?.connection?.effectiveType || '').includes('2g')
+/** Tesseract only when this device is actually offline. Online reads go to Gemini first. */
+const preferLocalVision = () => !readOnline()
 
 const resolveProjectDrawingFile = async (project, cachedFile = null) => {
   if (cachedFile instanceof File && cachedFile.size > 0) return cachedFile
@@ -1832,8 +1833,9 @@ const loadFabPricing = () => {
   if (typeof window === 'undefined') return emptyFabPricing()
   try {
     const saved = { ...emptyFabPricing(), ...JSON.parse(storage.getItem(PRICING_KEY) || '{}') }
-    if (saved.visionProvider === 'openai') saved.visionProvider = 'gemini'
-    if (!saved.visionProvider) saved.visionProvider = 'tesseract'
+    if (!saved.visionProvider || saved.visionProvider === 'openai' || saved.visionProvider === 'tesseract') {
+      saved.visionProvider = 'gemini'
+    }
     delete saved.visionApiKey
     return saved
   } catch {
@@ -3212,9 +3214,12 @@ function FabricationCalculator({
   const saveCurrentProject = (finalQuote) => {
     const entry = {
       ...project,
+      ...(Array.isArray(finalQuote?.schedule) ? { schedule: finalQuote.schedule } : {}),
       id: project.id || makeId('proj'),
-      quoteTotal: finalQuote?.total || 0,
+      quoteTotal: finalQuote?.total || project.quoteTotal || 0,
       quotePdfHtml: finalQuote?.quotePdfHtml || project.quotePdfHtml || '',
+      quotePdfDataUrl: finalQuote?.quotePdfDataUrl || project.quotePdfDataUrl || '',
+      quoteSaved: finalQuote?.quoteSaved === true || project.quoteSaved === true,
       at: Date.now(),
       gate: project.jobType === 'gate' ? { ...(project.gate || {}), name: finalQuote?.title || project.name } : project.gate,
     }
@@ -3437,6 +3442,10 @@ function FabricationCalculator({
         drawingFiles: drawingFile ? [drawingFile] : undefined,
         fingerprint: project.drawingFingerprint,
       })
+      if (extracted?.source === 'warning') {
+        setDrawingNote(extracted.warning)
+        return
+      }
       applyVisionExtraction(extracted, { ...project, confirmNotes: text, schedule: [] }, { deferMeta: true })
       setDrawingNote(
         extracted?.offline
@@ -3703,8 +3712,9 @@ function FabricationCalculator({
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
-    if (file.size > MAX_VISION_PDF_BYTES) {
-      setDrawingNote('This file is larger than 50 MB. Split the PDF or compress the image, then try again.')
+    const limit = drawingLimitWarning(file)
+    if (limit) {
+      setDrawingNote(limit)
       return
     }
     const kind = file.type.includes('pdf') || /\.pdf$/i.test(file.name) ? 'pdf' : 'image'
@@ -3844,7 +3854,12 @@ function FabricationCalculator({
         drawingFiles: kind === 'pdf' ? [file] : undefined,
         fingerprint,
       })
+      if (extracted?.source === 'warning') {
+        setDrawingNote(extracted.warning)
+        return
+      }
       applyVisionExtraction(extracted, base)
+      if (extracted?.warning) setDrawingNote(extracted.warning)
       if (extracted?.needsApiKey) {
         setDrawingNote(
           'Tesseract OCR finished locally with the same take-off logic. Cloud Gemini key will refresh automatically when configured on the server.',
@@ -3884,7 +3899,12 @@ function FabricationCalculator({
         drawingFiles: drawingFile ? [drawingFile] : undefined,
         fingerprint: project.drawingFingerprint,
       })
+      if (extracted?.source === 'warning') {
+        setDrawingNote(extracted.warning)
+        return
+      }
       applyVisionExtraction(extracted, { ...project, schedule: [] }, { deferMeta: true })
+      if (extracted?.warning) setDrawingNote(extracted.warning)
     } catch (error) {
       setDrawingNote(error?.message || 'Auto-read failed.')
     } finally {
@@ -4194,6 +4214,7 @@ function FabricationCalculator({
 
       {wizard && pathMode === 'drawing' && step >= 2 ? (
         <DrawingChatSession
+          key={project.id || 'draft-drawing'}
           project={project}
           pricing={rates}
           online={online}
@@ -4658,6 +4679,7 @@ function FabricationCalculator({
 
       {wizard && pathMode === 'plan_manual' && step >= 3 && project.planKind === 'gate' ? (
         <GateChatSession
+          key={project.id || 'draft-gate'}
           project={project}
           pricing={rates}
           onUpdateGate={(patch) => updateGate(patch)}
@@ -5431,19 +5453,23 @@ function FabricationCalculator({
                       <span>{formatPrice(item.quoteTotal)}</span>
                     </button>
                     <div className="fab-saved-doc-actions">
-                      {item.quotePdfHtml ? (
+                      {item.quotePdfDataUrl || item.quotePdfHtml ? (
                         <button
                           type="button"
                           className="fab-next-btn fab-btn-outline"
-                          onClick={() =>
+                          onClick={() => {
+                            if (item.quotePdfDataUrl) {
+                              openStoredQuotePdf(item.quotePdfDataUrl)
+                              return
+                            }
                             setDrawingViewer({
                               src: `data:text/html;charset=utf-8,${encodeURIComponent(item.quotePdfHtml)}`,
                               name: `${item.name || 'Quote'} — quotation`,
                               kind: 'pdf',
                             })
-                          }
+                          }}
                         >
-                          Quotation PDF
+                          Open PDF of the saved quotation
                         </button>
                       ) : (
                         <span className="fab-note">No quotation PDF yet</span>

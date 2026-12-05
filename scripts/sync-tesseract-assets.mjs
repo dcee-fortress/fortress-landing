@@ -1,6 +1,21 @@
-import { copyFileSync, existsSync, mkdirSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { gunzipSync } from "node:zlib"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+
+const TRAINEDDATA_URL =
+  "https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz"
+
+const traineddataIsReadable = (filePath) => {
+  try {
+    const bytes = readFileSync(filePath)
+    if (bytes.length < 1024 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) return false
+    const unpacked = gunzipSync(bytes)
+    return unpacked.length > 1024
+  } catch {
+    return false
+  }
+}
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const destDir = join(root, "public", "tesseract")
@@ -25,10 +40,16 @@ for (const [fromRel, toName] of copies) {
 }
 
 const lang = join(langDir, "eng.traineddata.gz")
-if (!existsSync(lang)) {
-  console.warn(
-    "Missing public/tesseract/lang/eng.traineddata.gz — download once from https://github.com/naptha/tessdata/raw/gh-pages/4.0.0/eng.traineddata.gz",
-  )
-} else {
-  console.log("Tesseract assets ready under public/tesseract/")
+if (!traineddataIsReadable(lang)) {
+  const response = await fetch(TRAINEDDATA_URL)
+  if (!response.ok) {
+    throw new Error(`Could not download Tesseract language data (${response.status})`)
+  }
+  const bytes = Buffer.from(await response.arrayBuffer())
+  writeFileSync(lang, bytes)
+  if (!traineddataIsReadable(lang)) {
+    throw new Error("Downloaded Tesseract language data is still not a valid gzip file.")
+  }
+  console.log("Replaced truncated eng.traineddata.gz")
 }
+console.log("Tesseract assets ready under public/tesseract/")
