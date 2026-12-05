@@ -780,8 +780,6 @@ const dataUrlToPdfFile = (dataUrl, fileName) => {
   return new File([bytes], fileName || 'drawing.pdf', { type: mime || 'application/pdf' })
 }
 
-const FAST_INLINE_PDF_BYTES = 1_200_000
-
 const blobToDataUrl = async (blob, mime) => {
   const bytes = new Uint8Array(await blob.arrayBuffer())
   let binary = ''
@@ -793,7 +791,7 @@ const blobToDataUrl = async (blob, mime) => {
 }
 
 /** Phone photos are several megabytes. A 1600px JPEG is enough to read a schedule and returns in a few seconds. */
-const shrinkImageDataUrl = (dataUrl, { maxEdge = 1600, quality = 0.8 } = {}) =>
+const shrinkImageDataUrl = (dataUrl, { maxEdge = 1800, quality = 0.84 } = {}) =>
   new Promise((resolve) => {
     if (typeof document === 'undefined' || !/^data:image\//i.test(String(dataUrl || ''))) {
       resolve(dataUrl)
@@ -823,7 +821,7 @@ const shrinkImageDataUrl = (dataUrl, { maxEdge = 1600, quality = 0.8 } = {}) =>
   })
 
 const postVisionExtract = async (visionInputs, { corrections = '', signal } = {}) => {
-  const timer = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15_000) : null
+  const timer = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(55_000) : null
   const combined =
     signal && timer && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timer]) : signal || timer
   try {
@@ -900,28 +898,28 @@ export const extractSteelScheduleWithGemini = async (
       : drawingFiles?.[index] || dataUrlToPdfFile(item.dataUrl, `drawing-${index + 1}.pdf`)
     const tooBig = drawingLimitWarning(file)
     if (tooBig) return visionWarningSchedule(tooBig)
-    // Small PDFs go straight to the model. Large scans become two page images.
-    // The old chunked file upload added several round trips before reading started.
-    if (file.size > 0 && file.size <= FAST_INLINE_PDF_BYTES) {
-      inputs.push({ dataUrl: await blobToDataUrl(file, 'application/pdf') })
-      continue
-    }
+    // Page images, not a raw PDF. Column layouts such as D01 keep their tables readable,
+    // and the model does not reject the file type.
     const { pdfFirstPagesAsDataUrls } = await import('./pdfPageImages.js')
     const pageUrls = await pdfFirstPagesAsDataUrls(file, {
-      maxPages: 2,
-      scale: 1.15,
-      maxEdge: 1400,
-      quality: 0.78,
+      maxPages: 4,
+      scale: 1.4,
+      maxEdge: 1800,
+      quality: 0.84,
       signal,
     })
     if (!pageUrls.length) {
+      if (file.size > 0 && file.size <= 8_000_000) {
+        inputs.push({ dataUrl: await blobToDataUrl(file, 'application/pdf') })
+        continue
+      }
       return visionWarningSchedule(
         'This PDF could not be opened for reading. Try a smaller or clearer file. The app is still open.',
       )
     }
     pageUrls.forEach((pageUrl) => inputs.push({ dataUrl: pageUrl }))
     if (pageUrls.truncated) {
-      inputs.truncatedNote = `Only the first ${pageUrls.length} pages were sent so the read stays fast.`
+      inputs.truncatedNote = `The first ${pageUrls.length} pages were read. Later pages in this PDF were not included.`
     }
   }
 
@@ -1011,7 +1009,7 @@ export const parseSteelScheduleFromOcrText = (rawText = '') => {
   if (nameHit) building.name = nameHit[1].trim()
 
   const sectionRe =
-    /\b((?:H|UB|UC|PFC|CHS|RHS|SHS|LC|L|EA|UA)\s*\d{2,3}(?:\s*[x×]\s*\d{2,3}(?:\s*[x×]\s*\d{1,2}(?:\.\d)?)?)?|\d{2,3}\s*[x×]\s*\d{2,3}\s*[x×]\s*\d{1,2}(?:\.\d)?|M\s*\d{1,2}(?:\s*(?:HD|8\.8))?)\b/i
+    /\b((?:H|UB|UC|PFC|CHS|RHS|SHS|LC|L|EA|UA)\s*\d{2,3}(?:\s*[x×]\s*\d{2,3}(?:\s*[x×]\s*\d{1,2}(?:\.\d)?)?)?|\d{2,3}\s*[x×]\s*\d{2,3}(?:\s*[x×]\s*\d{1,2}(?:\.\d)?)?|Y\s*\d{1,2}|M\s*\d{1,2}(?:\s*(?:HD|8\.8))?)\b/i
   const numsRe = /(\d+(?:\.\d+)?)/g
 
   const roleFromHint = (line, size) => {
@@ -1023,6 +1021,7 @@ export const parseSteelScheduleFromOcrText = (rawText = '') => {
     if (/brace|angle|cleat/.test(hay) || /^l\s*\d/i.test(size)) return 'braces'
     if (/plate|base\s*pl/.test(hay) || /\d+\s*[x×]\s*\d+\s*[x×]\s*\d+/i.test(size)) return 'plates'
     if (/bolt|m\s*\d{1,2}/i.test(hay) || /^m\s*\d/i.test(size)) return 'bolts'
+    if (/^y\s*\d/i.test(size) || /rebar|column/.test(hay)) return 'other'
     const meta = matchSectionMeta(size, '')
     if (/column/i.test(meta.role)) return 'columns'
     if (/rafter/i.test(meta.role)) return 'rafters'
@@ -1169,7 +1168,7 @@ const recognizeImagesWithTesseract = async (imageDataUrls, { signal } = {}) => {
 
 /** True when Gemini/network failed in a way that on-device OCR can continue. */
 export const shouldFallbackToTesseract = (error, payload = null) => {
-  if (error?.code === 'GEMINI_TIMEOUT' || payload?.code === 'GEMINI_TIMEOUT') return false
+  if (error?.code === 'GEMINI_TIMEOUT' || payload?.code === 'GEMINI_TIMEOUT') return true
   if (payload?.fallback || payload?.needsApiKey) return true
   if (error?.fallback || error?.code === 'GOOGLE_UNREACHABLE' || error?.code === 'GEMINI_NOT_CONFIGURED') {
     return true
@@ -1261,11 +1260,6 @@ export const extractSteelSchedule = async (
       return await extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal })
     } catch (error) {
       if (error?.name === 'AbortError') throw error
-      if (error?.code === 'GEMINI_TIMEOUT') {
-        return visionWarningSchedule(
-          'Reading this drawing took too long. Try a clearer photo of the schedule. The app is still open.',
-        )
-      }
       if (isCapacityError(error)) return visionWarningSchedule(friendlyReadError(error))
       // Gemini / Google down / missing key / model retired → on-device Tesseract.
       if (shouldFallbackToTesseract(error)) {
