@@ -119,20 +119,10 @@ export default function OfflineAppBootstrap() {
     let cancelled = false
 
     const onControllerChange = () => {
-      // New SW took over — never yank the open UI mid-edit (WhatsApp-style).
-      // Apply the update the next time the app is backgrounded or hidden.
+      // A new live version is ready. Load it now when the phone is online.
+      // Offline keeps the saved copy until the network is back.
       if (!readOnline()) return
-      const reloadWhenHidden = () => {
-        if (document.visibilityState === "hidden") {
-          document.removeEventListener("visibilitychange", reloadWhenHidden)
-          window.location.reload()
-        }
-      }
-      if (document.visibilityState === "hidden") {
-        window.location.reload()
-        return
-      }
-      document.addEventListener("visibilitychange", reloadWhenHidden)
+      window.location.reload()
     }
 
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange)

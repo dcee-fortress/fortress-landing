@@ -1,9 +1,9 @@
 import { defaultCache } from "@serwist/next/worker"
 import { Serwist, CacheFirst, ExpirationPlugin } from "serwist"
 
-const PAGE_CACHE = "rodcroft-pages-v15"
-const STATIC_CACHE = "rodcroft-static-v15"
-const RSC_CACHE = "rodcroft-rsc-v15"
+const PAGE_CACHE = "rodcroft-pages-v16"
+const STATIC_CACHE = "rodcroft-static-v16"
+const RSC_CACHE = "rodcroft-rsc-v16"
 const START_URL = "/project/p-1789313935790"
 /** When no cache exists, wait this long for network before falling through. */
 const NETWORK_TIMEOUT_MS = 1200
@@ -50,6 +50,9 @@ const LEGACY_CACHES = [
   "rodcroft-pages-v14",
   "rodcroft-static-v14",
   "rodcroft-rsc-v14",
+  "rodcroft-pages-v15",
+  "rodcroft-static-v15",
+  "rodcroft-rsc-v15",
 ]
 
 function isRscRequest(request) {
@@ -160,8 +163,7 @@ async function revalidateNavigation(request, pathKey, absoluteHref) {
 }
 
 /**
- * Online + offline: serve exact cached HTML immediately, revalidate in background.
- * First visit (no cache): short network budget, then offline shell.
+ * Online: load the live page first. Offline: open the saved page.
  * Never substitute a sibling QS route for a missing path.
  */
 async function handleNavigationRequest({ request, event }) {
@@ -169,13 +171,21 @@ async function handleNavigationRequest({ request, event }) {
   const pathKey = url.pathname + url.search
   const offline = isDeviceOffline()
 
-  const cached = await matchCachedPage(pathKey)
-  if (cached) {
-    if (!offline) {
-      event?.waitUntil?.(revalidateNavigation(request, pathKey, url.href))
+  // Online opens the live site. The saved copy is only for when the phone is offline.
+  if (!offline) {
+    try {
+      const response = await fetchWithTimeout(request, 8000)
+      if (response?.ok) {
+        event?.waitUntil?.(putPageCache(pathKey, url.href, response.clone()))
+        return response
+      }
+    } catch {
+      /* weak signal — fall through to the saved page */
     }
-    return cached
   }
+
+  const cached = await matchCachedPage(pathKey)
+  if (cached) return cached
 
   if (offline) {
     const shell = await matchOfflineShellFallback(pathKey)
