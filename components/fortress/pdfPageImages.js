@@ -85,17 +85,19 @@ export async function pdfPageCount(fileOrBlob, { signal } = {}) {
 
 export async function pdfFirstPagesAsDataUrls(
   fileOrBlob,
-  { maxPages = DEFAULT_MAX_PAGES, signal, scale = RENDER_SCALE } = {},
+  { maxPages = DEFAULT_MAX_PAGES, signal, scale = RENDER_SCALE, maxEdge = MAX_CANVAS_EDGE, quality = 0.82 } = {},
 ) {
   if (signal?.aborted) throw abortError()
   if (typeof document === "undefined") return []
 
   let pdf = null
   const pages = []
+  let totalPages = 0
   try {
     pdf = await openPdf(fileOrBlob, signal)
     if (!pdf) return []
-    const pageCount = Math.min(pdf.numPages || 0, Math.max(1, maxPages))
+    totalPages = Number(pdf.numPages) || 0
+    const pageCount = Math.min(totalPages, Math.max(1, maxPages))
 
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
       if (signal?.aborted) throw abortError()
@@ -104,8 +106,9 @@ export async function pdfFirstPagesAsDataUrls(
         const page = await pdf.getPage(pageNumber)
         let viewport = page.getViewport({ scale })
         const longest = Math.max(viewport.width, viewport.height)
-        if (longest > MAX_CANVAS_EDGE) {
-          viewport = page.getViewport({ scale: scale * (MAX_CANVAS_EDGE / longest) })
+        const edge = Math.max(640, Number(maxEdge) || MAX_CANVAS_EDGE)
+        if (longest > edge) {
+          viewport = page.getViewport({ scale: scale * (edge / longest) })
         }
         const canvas = document.createElement("canvas")
         canvas.width = Math.max(1, Math.ceil(viewport.width))
@@ -116,7 +119,7 @@ export async function pdfFirstPagesAsDataUrls(
           context.fillRect(0, 0, canvas.width, canvas.height)
         }
         await page.render({ canvasContext: context, viewport, canvas }).promise
-        pages.push(canvas.toDataURL("image/jpeg", 0.82))
+        pages.push(canvas.toDataURL("image/jpeg", quality))
         canvas.width = 0
         canvas.height = 0
       } catch (error) {
@@ -135,6 +138,8 @@ export async function pdfFirstPagesAsDataUrls(
     }
   }
 
+  pages.pageCount = totalPages || pages.length
+  pages.truncated = totalPages > pages.length
   return pages
 }
 

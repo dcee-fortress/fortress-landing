@@ -780,18 +780,73 @@ const dataUrlToPdfFile = (dataUrl, fileName) => {
   return new File([bytes], fileName || 'drawing.pdf', { type: mime || 'application/pdf' })
 }
 
-const postVisionExtract = async (visionInputs, { corrections = '', signal } = {}) => {
-  const response = await fetch(visionExtractUrl(), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      visionInputs,
-      corrections: String(corrections || '').trim() || undefined,
-    }),
-    signal,
+const FAST_INLINE_PDF_BYTES = 1_200_000
+
+const blobToDataUrl = async (blob, mime) => {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  let binary = ''
+  const step = 0x8000
+  for (let index = 0; index < bytes.length; index += step) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + step))
+  }
+  return `data:${mime || blob.type || 'application/octet-stream'};base64,${btoa(binary)}`
+}
+
+/** Phone photos are several megabytes. A 1600px JPEG is enough to read a schedule and returns in a few seconds. */
+const shrinkImageDataUrl = (dataUrl, { maxEdge = 1600, quality = 0.8 } = {}) =>
+  new Promise((resolve) => {
+    if (typeof document === 'undefined' || !/^data:image\//i.test(String(dataUrl || ''))) {
+      resolve(dataUrl)
+      return
+    }
+    const image = new Image()
+    image.onload = () => {
+      const longest = Math.max(image.width || 1, image.height || 1)
+      const scale = Math.min(1, maxEdge / longest)
+      if (scale > 0.92 && String(dataUrl).length < 700_000) {
+        resolve(dataUrl)
+        return
+      }
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(image.width * scale))
+      canvas.height = Math.max(1, Math.round(image.height * scale))
+      const context = canvas.getContext('2d', { alpha: false })
+      if (context) {
+        context.fillStyle = '#ffffff'
+        context.fillRect(0, 0, canvas.width, canvas.height)
+        context.drawImage(image, 0, 0, canvas.width, canvas.height)
+      }
+      resolve(canvas.toDataURL('image/jpeg', quality))
+    }
+    image.onerror = () => resolve(dataUrl)
+    image.src = dataUrl
   })
-  const payload = await response.json().catch(() => ({}))
-  return { response, payload }
+
+const postVisionExtract = async (visionInputs, { corrections = '', signal } = {}) => {
+  const timer = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15_000) : null
+  const combined =
+    signal && timer && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timer]) : signal || timer
+  try {
+    const response = await fetch(visionExtractUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        visionInputs,
+        corrections: String(corrections || '').trim() || undefined,
+      }),
+      signal: combined || undefined,
+    })
+    const payload = await response.json().catch(() => ({}))
+    return { response, payload }
+  } catch (error) {
+    if (signal?.aborted) throw error
+    if (timer?.aborted || error?.name === 'TimeoutError' || error?.code === 'GEMINI_TIMEOUT') {
+      const timeout = new Error('Drawing read timed out')
+      timeout.code = 'GEMINI_TIMEOUT'
+      throw timeout
+    }
+    throw error
+  }
 }
 
 /** Calls Fortress backend — Gemini API key never leaves the server. Limit: 10 drawings / min. */
@@ -830,12 +885,13 @@ export const extractSteelScheduleWithGemini = async (
     }
     const { mime, stub } = splitDataUrl(item.dataUrl)
     if (!/pdf/i.test(mime)) {
-      if (String(item.dataUrl || '').length > 12_000_000) {
+      const shrunk = await shrinkImageDataUrl(item.dataUrl)
+      if (String(shrunk || '').length > 12_000_000) {
         return visionWarningSchedule(
           'This photo is too large for Gemini. Compress it to under 8 MB and upload again. The app is still open.',
         )
       }
-      inputs.push(item)
+      inputs.push({ dataUrl: shrunk })
       continue
     }
 
@@ -844,25 +900,29 @@ export const extractSteelScheduleWithGemini = async (
       : drawingFiles?.[index] || dataUrlToPdfFile(item.dataUrl, `drawing-${index + 1}.pdf`)
     const tooBig = drawingLimitWarning(file)
     if (tooBig) return visionWarningSchedule(tooBig)
-    const { pdfPageCount, pdfFirstPagesAsDataUrls } = await import('./pdfPageImages.js')
-    const pageCount = await pdfPageCount(file, { signal })
-    if (pageCount > MAX_GEMINI_PDF_PAGES) {
-      return visionWarningSchedule(
-        `This PDF has ${pageCount} pages. Gemini reads up to ${MAX_GEMINI_PDF_PAGES} pages in one file. Split it into smaller PDFs and upload again. The app is still open.`,
-      )
-    }
-    const uploaded = await uploadVisionPdf(file, { signal })
-    if (uploaded?.fallback) {
-      const pageUrls = await pdfFirstPagesAsDataUrls(file, { maxPages: TESSERACT_PDF_PAGES, signal })
-      if (!pageUrls.length) {
-        return visionWarningSchedule(
-          'Gemini could not take this PDF, and its pages could not be opened on this device. Try a smaller or clearer file. The app is still open.',
-        )
-      }
-      pageUrls.forEach((pageUrl) => inputs.push({ dataUrl: pageUrl }))
+    // Small PDFs go straight to the model. Large scans become two page images.
+    // The old chunked file upload added several round trips before reading started.
+    if (file.size > 0 && file.size <= FAST_INLINE_PDF_BYTES) {
+      inputs.push({ dataUrl: await blobToDataUrl(file, 'application/pdf') })
       continue
     }
-    inputs.push({ fileUri: uploaded.fileUri, mimeType: 'application/pdf' })
+    const { pdfFirstPagesAsDataUrls } = await import('./pdfPageImages.js')
+    const pageUrls = await pdfFirstPagesAsDataUrls(file, {
+      maxPages: 2,
+      scale: 1.15,
+      maxEdge: 1400,
+      quality: 0.78,
+      signal,
+    })
+    if (!pageUrls.length) {
+      return visionWarningSchedule(
+        'This PDF could not be opened for reading. Try a smaller or clearer file. The app is still open.',
+      )
+    }
+    pageUrls.forEach((pageUrl) => inputs.push({ dataUrl: pageUrl }))
+    if (pageUrls.truncated) {
+      inputs.truncatedNote = `Only the first ${pageUrls.length} pages were sent so the read stays fast.`
+    }
   }
 
   let response
@@ -871,12 +931,18 @@ export const extractSteelScheduleWithGemini = async (
     ;({ response, payload } = await postVisionExtract(inputs, { corrections, signal }))
   } catch (error) {
     if (error?.name === 'AbortError') throw error
+    if (error?.code === 'GEMINI_TIMEOUT') throw error
     const unreachable = new Error('Google unreachable')
     unreachable.code = 'GOOGLE_UNREACHABLE'
     unreachable.fallback = true
     throw unreachable
   }
 
+  if (payload?.code === 'GEMINI_TIMEOUT') {
+    const timeout = new Error(payload?.error || 'Drawing read timed out')
+    timeout.code = 'GEMINI_TIMEOUT'
+    throw timeout
+  }
   if (shouldFallbackToTesseract(null, payload) || payload?.error === 'Google unreachable') {
     const unreachable = new Error(payload?.error || 'Google unreachable')
     unreachable.code = payload?.code || (payload?.needsApiKey ? 'GEMINI_NOT_CONFIGURED' : 'GOOGLE_UNREACHABLE')
@@ -903,6 +969,9 @@ export const extractSteelScheduleWithGemini = async (
     return visionWarningSchedule(
       'Gemini did not return a take-off for this drawing. You can mark it as a gate or steel structure and continue. The app is still open.',
     )
+  }
+  if (inputs.truncatedNote) {
+    payload.schedule.notes = `${payload.schedule.notes || ''} ${inputs.truncatedNote}`.trim()
   }
   return payload.schedule
 }
@@ -1100,12 +1169,13 @@ const recognizeImagesWithTesseract = async (imageDataUrls, { signal } = {}) => {
 
 /** True when Gemini/network failed in a way that on-device OCR can continue. */
 export const shouldFallbackToTesseract = (error, payload = null) => {
+  if (error?.code === 'GEMINI_TIMEOUT' || payload?.code === 'GEMINI_TIMEOUT') return false
   if (payload?.fallback || payload?.needsApiKey) return true
   if (error?.fallback || error?.code === 'GOOGLE_UNREACHABLE' || error?.code === 'GEMINI_NOT_CONFIGURED') {
     return true
   }
   const msg = String(error?.message || payload?.error || '')
-  return /google unreachable|offline|vision server|fetch failed|not configured|GEMINI_API_KEY|no longer available|not found for API version|Failed to resolve module specifier|network|timeout|503|502|failed to fetch/i.test(
+  return /google unreachable|offline|vision server|fetch failed|not configured|GEMINI_API_KEY|no longer available|not found for API version|Failed to resolve module specifier|network|503|502|failed to fetch/i.test(
     msg,
   )
 }
@@ -1191,6 +1261,11 @@ export const extractSteelSchedule = async (
       return await extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal })
     } catch (error) {
       if (error?.name === 'AbortError') throw error
+      if (error?.code === 'GEMINI_TIMEOUT') {
+        return visionWarningSchedule(
+          'Reading this drawing took too long. Try a clearer photo of the schedule. The app is still open.',
+        )
+      }
       if (isCapacityError(error)) return visionWarningSchedule(friendlyReadError(error))
       // Gemini / Google down / missing key / model retired → on-device Tesseract.
       if (shouldFallbackToTesseract(error)) {

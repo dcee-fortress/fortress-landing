@@ -7,7 +7,7 @@ import {
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
-export const maxDuration = 60
+export const maxDuration = 15
 
 export async function POST(request) {
   try {
@@ -31,6 +31,12 @@ export async function POST(request) {
       },
     })
   } catch (error) {
+    if (error?.code === "GEMINI_TIMEOUT") {
+      return Response.json(
+        { error: "Drawing read timed out", code: "GEMINI_TIMEOUT" },
+        { status: 504 },
+      )
+    }
     if (
       error?.fallback ||
       error?.code === "GOOGLE_UNREACHABLE" ||

@@ -254,7 +254,7 @@ export default function DrawingChatSession({
         'assistant',
         preferLocal
           ? 'Reading the drawing on this device (offline / local OCR)…'
-          : 'Reading the drawing — cloud vision first, with on-device OCR if Gemini is down…',
+          : 'Reading the drawing…',
       ),
     )
     try {

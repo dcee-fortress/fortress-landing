@@ -3446,7 +3446,7 @@ function FabricationCalculator({
     setDrawingNote(
       localFirst
         ? 'Updating take-off on this device (local OCR)…'
-        : 'Updating take-off — cloud vision first, Tesseract if Gemini is down…',
+        : 'Updating the take-off…',
     )
     try {
       const drawingFile =
@@ -3864,7 +3864,7 @@ function FabricationCalculator({
     setDrawingNote(
       localFirst
         ? 'Reading plan on this device with Tesseract OCR…'
-        : 'Reading plan… Gemini first; Tesseract on this device if Google is down…',
+        : 'Reading the drawing…',
     )
     try {
       const extracted = await extractSteelSchedule(dataUrl, {
@@ -3903,7 +3903,7 @@ function FabricationCalculator({
     setDrawingNote(
       localFirst
         ? 'Reading plan again on this device…'
-        : 'Reading plan again… Gemini first, Tesseract if Google is down…',
+        : 'Reading the drawing again…',
     )
     try {
       const drawingFile =
