@@ -709,6 +709,8 @@ const TRIAL_MS = TRIAL_DAYS * 86400000
 
 const siteTrialEnded = (site) => {
   if (!site || site.catalogId) return false
+  // Fabrication stays open after the 14 day trial until the $100/month tier is restored.
+  if (FAB_SUBSCRIPTION_TIER_HIDDEN && site.systemType === 'fabrication') return false
   if (site.billingStatus === 'paused') return true
   if (site.billingStatus !== 'trial') return false
   return Number(site.trialUntil) > 0 && Date.now() > Number(site.trialUntil)
@@ -905,7 +907,12 @@ const readMediaFile = async (file) => {
 
 const FAB_PLANS = [{ id: 'month', label: '1 month', price: 100, days: 30 }]
 
-/** Fabrication calculator is $100/month, or a 14 day trial. It does not open for free. */
+/**
+ * Hide the $100 / 1 month fabrication tier.
+ * Set this back to false when the subscription tier should return.
+ * While hidden, the calculator stays fully open after the 14 day trial.
+ */
+const FAB_SUBSCRIPTION_TIER_HIDDEN = true
 
 const fabSubscriptionActive = (site) => Number(site?.paidUntil) > Date.now()
 
@@ -915,7 +922,8 @@ const fabTrialActive = (site) =>
   site?.billingStatus === 'trial' &&
   Number(site.trialUntil) > Date.now()
 
-const fabAccessActive = (site) => fabSubscriptionActive(site) || fabTrialActive(site)
+const fabAccessActive = (site) =>
+  FAB_SUBSCRIPTION_TIER_HIDDEN || fabSubscriptionActive(site) || fabTrialActive(site)
 
 const GATE_COMPLEXITY = [
   { id: 'simple', label: 'Simple design', rate: 45, copy: 'Straight frame, rails, and standard infill.' },
@@ -3091,7 +3099,7 @@ function FabricationCalculator({
   const [freemiumConsumedForProject, setFreemiumConsumedForProject] = useState(false)
   const rates = { ...emptyFabPricing(), ...(pricing || {}), ...(priceForm || {}) }
   const trialActive = fabTrialActive(site)
-  const subActive = fabSubscriptionActive(site) || trialActive
+  const subActive = FAB_SUBSCRIPTION_TIER_HIDDEN || fabSubscriptionActive(site) || trialActive
   const freeLeft = 0
   const canUseFreemiumJob = subActive
   const canUploadDrawing = canUseFreemiumJob
@@ -4087,14 +4095,16 @@ function FabricationCalculator({
               <FabMenuIcon name="pricing" />
               Price list
             </button>
-            <button
-              type="button"
-              className={view === 'subscriptions' ? 'active' : ''}
-              onClick={() => goView('subscriptions')}
-            >
-              <FabMenuIcon name="subscriptions" />
-              Subscriptions
-            </button>
+            {FAB_SUBSCRIPTION_TIER_HIDDEN ? null : (
+              <button
+                type="button"
+                className={view === 'subscriptions' ? 'active' : ''}
+                onClick={() => goView('subscriptions')}
+              >
+                <FabMenuIcon name="subscriptions" />
+                Subscriptions
+              </button>
+            )}
             <button type="button" className={view === 'documents' ? 'active' : ''} onClick={() => goView('documents')}>
               <FabMenuIcon name="documents" />
               Documents
@@ -4120,9 +4130,11 @@ function FabricationCalculator({
               </p>
             ) : (
               <p className="fab-freemium-meter fab-freemium-meter-active" role="status">
-                {trialActive
-                  ? `14 day trial active until ${new Date(Number(site?.trialUntil)).toLocaleDateString()}`
-                  : 'Subscription active — unlimited drawings and gate quotes'}
+                {FAB_SUBSCRIPTION_TIER_HIDDEN
+                  ? 'Calculator is open — drawings and quotes work on this device.'
+                  : trialActive
+                    ? `14 day trial active until ${new Date(Number(site?.trialUntil)).toLocaleDateString()}`
+                    : 'Subscription active — unlimited drawings and gate quotes'}
               </p>
             )}
             {freemiumNote ? <p className="fab-freemium-alert">{freemiumNote}</p> : null}
@@ -4130,8 +4142,9 @@ function FabricationCalculator({
               CREATE PROJECT
             </button>
             <p className="fab-note">
-              Upload a CAD plan, scan, or hand-drawn sketch, or price a gate with no drawing. This calculator is $100/month,
-              or a 14 day trial.
+              {FAB_SUBSCRIPTION_TIER_HIDDEN
+                ? 'Upload a CAD plan, scan, or hand-drawn sketch, or price a gate with no drawing.'
+                : 'Upload a CAD plan, scan, or hand-drawn sketch, or price a gate with no drawing. This calculator is $100/month, or a 14 day trial.'}
             </p>
             <div className="fab-master-card">
               <strong>Master template</strong>
@@ -4170,7 +4183,9 @@ function FabricationCalculator({
               {!subActive ? <span className="fab-freemium-sticker">$100/month</span> : null}
             </div>
             <p className="fab-note">
-              Name the job, then upload a drawing — or price a gate with no drawing. Payment or an active 14 day trial is required.
+              {FAB_SUBSCRIPTION_TIER_HIDDEN
+                ? 'Name the job, then upload a drawing — or price a gate with no drawing.'
+                : 'Name the job, then upload a drawing — or price a gate with no drawing. Payment or an active 14 day trial is required.'}
             </p>
             {!subActive ? (
               <p className="fab-freemium-meter" role="status">
@@ -5273,7 +5288,7 @@ function FabricationCalculator({
         </main>
       ) : null}
 
-      {view === 'subscriptions' ? (
+      {view === 'subscriptions' && !FAB_SUBSCRIPTION_TIER_HIDDEN ? (
         <main className="fab-home">
           <section className="fab-section">
             <div className="fab-title-row">
@@ -8616,7 +8631,7 @@ function App() {
               <h3>{chosenSystem.label}</h3>
               <p className="eyebrow">{chosenSystem.style}</p>
               <SystemExplainCards system={chosenSystem} />
-              {chosenSystem.id === 'fabrication' && (
+              {chosenSystem.id === 'fabrication' && !FAB_SUBSCRIPTION_TIER_HIDDEN && (
                 <div className="settings-actions">
                   {FAB_PLANS.map((plan) => (
                     <button
@@ -8631,9 +8646,11 @@ function App() {
                   ))}
                 </div>
               )}
-              <button type="button" className="primary-button" onClick={continuePreview}>
-                Continue to EcoCash
-              </button>
+              {!(FAB_SUBSCRIPTION_TIER_HIDDEN && chosenSystem.id === 'fabrication') ? (
+                <button type="button" className="primary-button" onClick={continuePreview}>
+                  Continue to EcoCash
+                </button>
+              ) : null}
               <button type="button" className="trial-button" onClick={startFreeTrial}>
                 Start 14 day free trial
               </button>
@@ -8677,7 +8694,7 @@ function App() {
                 ) : null}
                 <p className="ecocash-kicker">EcoCash</p>
                 <h3>{chosenSystem ? chosenSystem.label : 'Fortress system'}</h3>
-                {systemType === 'fabrication' ? (
+                {systemType === 'fabrication' && !FAB_SUBSCRIPTION_TIER_HIDDEN ? (
                   <p className="shop-copy">
                     {formatPrice((FAB_PLANS.find((plan) => plan.id === fabPlan) || FAB_PLANS[0]).price)} ·{' '}
                     {(FAB_PLANS.find((plan) => plan.id === fabPlan) || FAB_PLANS[0]).label}
