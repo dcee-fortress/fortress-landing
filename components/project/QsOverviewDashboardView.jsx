@@ -208,10 +208,10 @@ export default function QsOverviewDashboardView({
           </h1>
           <p className="max-w-3xl text-sm text-zinc-500">
             Bill rate and allowable rate come from Rate build-up. Bill cost = production × bill rate.
-            On a daily valuations entry, actual cost is that day's resource total and actual rate is
-            actual cost ÷ production (0 when production is 0). Margin = bill cost − actual cost.
-            Margin % = (bill cost − actual cost) / bill cost × 100. Margin and margin % at 15% and
-            below are shown in red. Above 15% is green.
+            Actual cost is the Total cost on the valuations entry. Actual rate = actual cost ÷
+            production (0 when production is 0). Margin = bill cost − actual cost. Margin % =
+            (bill cost − actual cost) / bill cost × 100. Margin and margin % at 15% and below are
+            shown in red. Above 15% is green.
           </p>
         </div>
         <ExportPdfButton

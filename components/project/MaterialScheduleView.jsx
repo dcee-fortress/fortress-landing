@@ -107,6 +107,19 @@ function rowsSnapshotEqual(left, right) {
   }
 }
 
+/** First resource row of an activity shows the BOQ description. Later plant rows stay blank. */
+function isFirstActivityRow(rows, rowIndex) {
+  const row = rows[rowIndex]
+  if (!row || row.isGroupTotal) return false
+  if (!row.resourceGroupId) return true
+  for (let index = rowIndex - 1; index >= 0; index -= 1) {
+    const previous = rows[index]
+    if (previous?.resourceGroupId !== row.resourceGroupId) return true
+    if (!previous?.isGroupTotal) return false
+  }
+  return true
+}
+
 function loadMaterialScheduleRows(projectId, dayId, slotId, scheduleType) {
   return readMaterialScheduleEditorRows(projectId, dayId, slotId, scheduleType)
 }
@@ -642,7 +655,7 @@ function MaterialScheduleEditor({
           <p className="text-sm text-zinc-500">
             {dayLabel} · {slotLabel}
             {simplifiedEntry
-              ? " · Plant rows and material rows roll in from Rate build-up. Total cost, unit and daily production sit on the Total row. Actual rate = that total cost ÷ production."
+              ? " · Plant rows and material rows roll in from Rate build-up. The Total row holds total cost, unit and daily production. That total cost is the actual cost. Actual rate = total cost ÷ production."
               : " · Enter numbers or formulas with figures only, such as =3*4. The answer appears in the cell and is used in rate analysis and the hourly dashboard."}
           </p>
         </header>
@@ -800,7 +813,7 @@ function MaterialScheduleEditor({
                 rows.map((row, rowIndex) => {
                   const resolvedRow = resolvedRows[rowIndex]
                   return (
-                  <tr key={row.id} className="border-b border-zinc-200 align-top">
+                  <tr key={`${row.id}-${rowIndex}`} className="border-b border-zinc-200 align-top">
                     {scheduleColumns.map((column) => {
                       const fieldKey = getMaterialRawFieldKey(column.key)
                       const formulaKey = getMaterialFormulaFieldKey(fieldKey)
@@ -845,7 +858,7 @@ function MaterialScheduleEditor({
                           {column.key === "activityDescription" ? (
                             simplifiedEntry && row.isGroupTotal ? (
                               <div className="px-2 py-1.5 text-sm font-semibold text-zinc-900">Total</div>
-                            ) : simplifiedEntry && row.resourceGroupId && row.resourceGroupId !== row.id ? (
+                            ) : simplifiedEntry && !isFirstActivityRow(rows, rowIndex) ? (
                               <div className="px-2 py-1.5 text-sm text-zinc-400">—</div>
                             ) : (
                             <ActivityDescriptionInput
@@ -881,12 +894,16 @@ function MaterialScheduleEditor({
                             row.isGroupTotal &&
                             column.key !== "unit" &&
                             column.key !== "production" &&
-                            column.key !== "totalCost" ? (
+                            column.key !== "totalCost" &&
+                            column.key !== "actualRate" ? (
                             <div className="px-2 py-1.5 text-sm text-zinc-400">—</div>
                           ) : simplifiedEntry &&
                             !row.isGroupTotal &&
                             row.resourceGroupId &&
-                            (column.key === "totalCost" || column.key === "unit" || column.key === "production") ? (
+                            (column.key === "totalCost" ||
+                              column.key === "unit" ||
+                              column.key === "production" ||
+                              column.key === "actualRate") ? (
                             <div className="px-2 py-1.5 text-right text-sm text-zinc-400">—</div>
                           ) : simplifiedEntry &&
                             (column.key === "plantName" ||
@@ -918,7 +935,13 @@ function MaterialScheduleEditor({
                           ) : simplifiedEntry && column.computed ? (
                             <div
                               className="px-2 py-1.5 text-right text-sm font-medium tabular-nums text-zinc-900"
-                              title="Calculated from the quantities on this row"
+                              title={
+                                column.key === "actualRate"
+                                  ? "Actual rate = total cost ÷ daily production"
+                                  : column.key === "totalCost"
+                                    ? "This total cost is the actual cost"
+                                    : "Calculated from the quantities on this row"
+                              }
                             >
                               {resolvedDisplay}
                             </div>
@@ -999,6 +1022,7 @@ function MaterialScheduleEditor({
                     <td className="px-3 py-4 text-right tabular-nums text-zinc-900">
                       {formatMaterialAmount(productionTotal)}
                     </td>
+                    <td />
                     <td />
                   </>
                 ) : (

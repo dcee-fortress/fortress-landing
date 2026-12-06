@@ -40,7 +40,14 @@ function templateBoq(projectId, boq) {
   return { ...boq, items: applyRateBuildUpRates(projectId, boq.items) }
 }
 
-const UPLOADED_RATE_KEYS = new Set(["rate", "billRate", "allowableRate", "actualRate", "cost"])
+const UPLOADED_RATE_KEYS = new Set([
+  "rate",
+  "billRate",
+  "allowableRate",
+  "actualRate",
+  "cost",
+  "allowableCost",
+])
 
 function stripUploadedRates(items) {
   return items.map((item) =>
@@ -90,9 +97,11 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
       items,
     })
     syncRateBuildUpFromBoq(projectId)
-    setSavedBoqId(saved.id)
+    const rated = applyRateBuildUpRates(projectId, saved.items)
+    const stored = updateProjectBoqItems(projectId, saved.id, rated) || { ...saved, items: rated }
+    setSavedBoqId(stored.id)
     onUploaded?.()
-    return saved
+    return stored
   }
 
   const handleFileSelect = async (event) => {
@@ -322,8 +331,9 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
                 BOQ template
               </div>
               <p className="border-b border-emerald-100 px-3 py-2 text-xs text-emerald-900/80">
-                Uploaded values are bill number, description, unit, and BOQ quantity. Rates come from Rate
-                build up; Bill cost = bill rate × BOQ quantity.
+                Uploaded values are bill number, description, unit, and BOQ quantity. Bill rate and allowable
+                rate come from the saved Rate build-up for the same activity. Bill cost = bill rate × BOQ
+                quantity. Allowable cost = allowable rate × BOQ quantity.
               </p>
               <div className="max-h-80 overflow-auto">
                 <table className="min-w-full border-collapse text-sm">
@@ -339,10 +349,13 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
                         Unit
                       </th>
                       <th className="border-b border-emerald-100 px-3 py-2 text-right font-semibold text-emerald-950">
-                        Quantity
+                        BOQ quantity
                       </th>
                       <th className="border-b border-emerald-100 px-3 py-2 text-right font-semibold text-emerald-950">
                         Allowable rate
+                      </th>
+                      <th className="border-b border-emerald-100 px-3 py-2 text-right font-semibold text-emerald-950">
+                        Allowable cost
                       </th>
                       <th className="border-b border-emerald-100 px-3 py-2 text-right font-semibold text-emerald-950">
                         Bill rate
@@ -365,6 +378,9 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
                         </td>
                         <td className="border-b border-emerald-50 px-3 py-2 text-right tabular-nums text-zinc-900">
                           {formatBoqRate(item.allowableRate)}
+                        </td>
+                        <td className="border-b border-emerald-50 px-3 py-2 text-right tabular-nums font-semibold text-zinc-900">
+                          {formatBoqRate(item.allowableCost)}
                         </td>
                         <td className="border-b border-emerald-50 px-3 py-2 text-right tabular-nums text-zinc-900">
                           {formatBoqRate(item.billRate)}

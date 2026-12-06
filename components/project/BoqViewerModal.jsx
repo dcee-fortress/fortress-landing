@@ -11,6 +11,12 @@ function draftCost(item) {
   return calculateBoqBillCost(rate, quantity) ?? ""
 }
 
+function draftAllowableCost(item) {
+  const rate = parseBoqRateInput(item?.allowableRate)
+  const quantity = parseBoqRateInput(item?.quantity)
+  return calculateBoqBillCost(rate, quantity) ?? ""
+}
+
 function draftFromBoq(boq) {
   return (boq?.items ?? []).map((item) => ({
     id: item.id,
@@ -135,7 +141,7 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
             </h2>
             <p className="mt-1 text-sm text-zinc-500">
               {editable
-                ? "Edit descriptions, unit, and quantity. Description edits update Rate build up and every page using that activity. Rates and bill cost come from Rate build up."
+                ? "Edit descriptions, unit, and quantity. Description edits update Rate build up and every page using that activity. Bill rate and allowable rate come from Rate build up. Bill cost = bill rate × quantity. Allowable cost = allowable rate × quantity."
                 : null}
               {boq.fileName ? `${editable ? " " : ""}${boq.fileName} · ` : ""}
               {draftItems.length} item{draftItems.length === 1 ? "" : "s"}
@@ -165,10 +171,13 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
                   Unit
                 </th>
                 <th className="border border-zinc-200 px-3 py-2 text-right font-semibold text-zinc-700">
-                  Quantity
+                  BOQ quantity
                 </th>
                 <th className="border border-zinc-200 px-3 py-2 text-right font-semibold text-zinc-700">
                   Allowable rate
+                </th>
+                <th className="border border-zinc-200 px-3 py-2 text-right font-semibold text-zinc-700">
+                  Allowable cost
                 </th>
                 <th className="border border-zinc-200 px-3 py-2 text-right font-semibold text-zinc-700">
                   Bill rate
@@ -255,6 +264,14 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
                   <td className="border border-zinc-200 px-2 py-1.5">
                     <span className="block px-1 text-right tabular-nums text-zinc-900">
                       {formatBoqRate(item.allowableRate)}
+                    </span>
+                  </td>
+                  <td className="border border-zinc-200 px-2 py-1.5">
+                    <span className="block px-1 text-right tabular-nums text-zinc-900">
+                      {(() => {
+                        const liveCost = draftAllowableCost(item)
+                        return liveCost === "" || liveCost == null ? "—" : formatBoqRate(liveCost)
+                      })()}
                     </span>
                   </td>
                   <td className="border border-zinc-200 px-2 py-1.5">
