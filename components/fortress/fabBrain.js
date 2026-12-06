@@ -25,7 +25,7 @@ export const askFabBrain = async ({ mode = 'explain', question = '', context = {
     })
   } catch {
     const err = new Error(
-      'Cloud Gemini unreachable — use the on-device answer for this question.',
+      'Fortress cloud reading is unreachable — use the on-device answer for this question.',
     )
     err.code = 'GOOGLE_UNREACHABLE'
     err.fallback = true

@@ -29,7 +29,7 @@ export async function POST(request) {
     })
     return Response.json(result)
   } catch (error) {
-    const message = error?.message || "Could not upload the PDF chunk to Gemini."
+    const message = error?.message || "Could not upload the PDF chunk to Fortress."
     if (error?.fallback || error?.code === "GOOGLE_UNREACHABLE" || isGoogleUnreachableError(error)) {
       return Response.json(
         {

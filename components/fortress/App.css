@@ -4173,6 +4173,32 @@
   color: #726a62;
 }
 
+.gemini-trying {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+  font-style: italic;
+  color: #52525b;
+}
+
+.gemini-trying::before {
+  content: '';
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-right: 0.45rem;
+  border-radius: 50%;
+  border: 2px solid #d4d4d8;
+  border-top-color: #18181b;
+  animation: gemini-spin 0.8s linear infinite;
+  vertical-align: -1px;
+}
+
+@keyframes gemini-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .drawing-chat-bar {
   display: flex;
   gap: 8px;

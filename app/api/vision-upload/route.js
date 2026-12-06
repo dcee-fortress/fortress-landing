@@ -26,7 +26,7 @@ export async function POST(request) {
       return Response.json(
         {
           fallback: true,
-          error: /not configured|GEMINI_API_KEY/i.test(message) ? "Gemini not configured" : "Google unreachable",
+          error: /not configured|GEMINI_API_KEY/i.test(message) ? "Fortress is not configured" : "Fortress is unreachable",
           code: error?.code || "GOOGLE_UNREACHABLE",
           needsApiKey: /not configured|GEMINI_API_KEY/i.test(message),
           mode: "inline_pages",

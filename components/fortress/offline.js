@@ -46,7 +46,7 @@ export const NETWORK_ACTIONS = {
   buy: 'buy a system or pay with EcoCash',
   shop: 'add or sync a shop item',
   pay: 'complete EcoCash payment',
-  vision: 'reach cloud Gemini (Tesseract OCR still runs on this device)',
+  vision: 'reach Fortress cloud reading (on-device reading still runs on this device)',
   whatsapp: 'send a WhatsApp order',
   updates: 'download app updates',
   live: 'see or share live uploads from other Fortress users',

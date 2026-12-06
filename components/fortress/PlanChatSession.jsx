@@ -218,7 +218,7 @@ export default function PlanChatSession({
             'assistant',
             `${localExplain}${
               wantsCorrection
-                ? '\n\n(Could not reach Gemini for assessment.) Edit the formula box and Apply & remember, or rephrase.'
+                ? '\n\n(Could not reach Fortress for assessment.) Edit the formula box and Apply & remember, or rephrase.'
                 : ''
             }`,
           ),

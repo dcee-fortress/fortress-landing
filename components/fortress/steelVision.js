@@ -2,7 +2,7 @@
 
 import { storage } from './storage.js'
 import { apiUrl } from './native.js'
-import { NETWORK_ACTIONS, offlineActionMessage, readOnline } from './offline.js'
+import { readOnline } from './offline.js'
 import {
   buildRcColumnSchedule,
   isRcColumnDrawingType,
@@ -639,6 +639,9 @@ const emptyVisionBuckets = () => ({
   other: [],
 })
 
+export const GEMINI_CONNECTION_MESSAGE = 'No connection to Fortress, check WiFi and upload again'
+const BIG_PDF_BYTES = 1_500_000
+
 /** A finished read that did not throw. The screen shows `warning` and stays open. */
 export const visionWarningSchedule = (warning) => ({
   drawing_type: 'unknown',
@@ -654,10 +657,10 @@ export const drawingLimitWarning = (file) => {
   if (!file || typeof file.size !== 'number') return ''
   const isPdf = /pdf/i.test(file.type || '') || /\.pdf$/i.test(file.name || '')
   if (isPdf && file.size > MAX_VISION_PDF_BYTES) {
-    return 'This PDF is larger than 50 MB. Gemini and on-device reading stop there so the app does not crash. Split or compress the PDF, then upload again.'
+    return 'This PDF is larger than 50 MB. Fortress stops there so the app does not crash. Split or compress the PDF, then upload again.'
   }
   if (!isPdf && file.size > MAX_VISION_IMAGE_BYTES) {
-    return 'This photo is larger than 8 MB. Gemini reads photos up to 8 MB so the page stays open. Compress the image and upload again.'
+    return 'This photo is larger than 8 MB. Fortress reads photos up to 8 MB so the page stays open. Compress the image and upload again.'
   }
   return ''
 }
@@ -679,7 +682,7 @@ const friendlyReadError = (error) => {
   }
   if (isCapacityError(error)) return msg
   if (!msg || msg === 'Google unreachable' || msg === 'Vision server failed') {
-    return 'Gemini could not read this drawing, and on-device reading could not finish it either. Try a smaller PDF or a clearer photo. The app is still open.'
+    return 'Fortress could not read this drawing, and on-device reading could not finish it either. Try a smaller PDF or a clearer photo. The app is still open.'
   }
   return `${msg} The app is still open.`
 }
@@ -757,7 +760,7 @@ export const uploadVisionPdf = async (file, { signal } = {}) => {
       return { fallback: true, reason: 'google_unreachable' }
     }
     if (!uploadResponse.ok) {
-      throw new Error(uploadPayload?.error || 'Gemini could not upload a PDF chunk.')
+      throw new Error(uploadPayload?.error || 'Fortress could not upload a PDF chunk.')
     }
     if (command === 'upload, finalize') {
       fileUri = uploadPayload?.file?.uri || ''
@@ -820,8 +823,9 @@ const shrinkImageDataUrl = (dataUrl, { maxEdge = 1800, quality = 0.84 } = {}) =>
     image.src = dataUrl
   })
 
-const postVisionExtract = async (visionInputs, { corrections = '', signal } = {}) => {
-  const timer = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(55_000) : null
+const postVisionExtract = async (visionInputs, { corrections = '', signal, bigPdf = false } = {}) => {
+  const waitMs = bigPdf ? 85_000 : 55_000
+  const timer = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(waitMs) : null
   const combined =
     signal && timer && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timer]) : signal || timer
   try {
@@ -831,6 +835,7 @@ const postVisionExtract = async (visionInputs, { corrections = '', signal } = {}
       body: JSON.stringify({
         visionInputs,
         corrections: String(corrections || '').trim() || undefined,
+        bigPdf: Boolean(bigPdf),
       }),
       signal: combined || undefined,
     })
@@ -864,13 +869,11 @@ export const extractSteelScheduleWithGemini = async (
   }
 
   if (!readOnline()) {
-    const err = new Error(offlineActionMessage(NETWORK_ACTIONS.vision))
-    err.code = 'GOOGLE_UNREACHABLE'
-    err.fallback = true
-    throw err
+    return visionWarningSchedule(GEMINI_CONNECTION_MESSAGE)
   }
 
   const inputs = []
+  let bigPdf = false
   for (let index = 0; index < sourceInputs.length; index += 1) {
     throwIfAborted(signal)
     const item = sourceInputs[index]
@@ -886,7 +889,7 @@ export const extractSteelScheduleWithGemini = async (
       const shrunk = await shrinkImageDataUrl(item.dataUrl)
       if (String(shrunk || '').length > 12_000_000) {
         return visionWarningSchedule(
-          'This photo is too large for Gemini. Compress it to under 8 MB and upload again. The app is still open.',
+          'This photo is too large for Fortress. Compress it to under 8 MB and upload again. The app is still open.',
         )
       }
       inputs.push({ dataUrl: shrunk })
@@ -898,6 +901,7 @@ export const extractSteelScheduleWithGemini = async (
       : drawingFiles?.[index] || dataUrlToPdfFile(item.dataUrl, `drawing-${index + 1}.pdf`)
     const tooBig = drawingLimitWarning(file)
     if (tooBig) return visionWarningSchedule(tooBig)
+    if (file.size >= BIG_PDF_BYTES) bigPdf = true
     // A modest PDF is sent as the file itself. Raster pages made column layouts time out
     // and then fall through to on-device OCR, which cannot read a CAD schedule.
     if (file.size > 0 && file.size <= 4_000_000) {
@@ -930,7 +934,7 @@ export const extractSteelScheduleWithGemini = async (
   let response
   let payload
   try {
-    ;({ response, payload } = await postVisionExtract(inputs, { corrections, signal }))
+    ;({ response, payload } = await postVisionExtract(inputs, { corrections, signal, bigPdf }))
   } catch (error) {
     if (error?.name === 'AbortError') throw error
     if (error?.code === 'GEMINI_TIMEOUT') throw error
@@ -956,7 +960,7 @@ export const extractSteelScheduleWithGemini = async (
     if (isCapacityError(null, payload) || response.status === 413) {
       return visionWarningSchedule(
         payload?.error ||
-          'This drawing is larger than Gemini can read in one go. Use a smaller photo or fewer PDF pages. The app is still open.',
+          'This drawing is larger than Fortress can read in one go. Use a smaller photo or fewer PDF pages. The app is still open.',
       )
     }
     const err = new Error(payload?.error || 'Vision server failed')
@@ -969,7 +973,7 @@ export const extractSteelScheduleWithGemini = async (
   }
   if (!payload?.schedule) {
     return visionWarningSchedule(
-      'Gemini did not return a take-off for this drawing. You can mark it as a gate or steel structure and continue. The app is still open.',
+      'Fortress did not return a take-off for this drawing. You can mark it as a gate or steel structure and continue. The app is still open.',
     )
   }
   if (inputs.truncatedNote) {
@@ -1150,7 +1154,7 @@ export const parseSteelScheduleFromOcrText = (rawText = '') => {
       }
     }
     return visionWarningSchedule(
-      'On-device reading could not find steel sizes in this drawing. Use a clearer photo of the schedule, or upload it again while online so Gemini can read it. The app is still open.',
+      'On-device reading could not find steel sizes in this drawing. Use a clearer photo of the schedule, or upload it again while online so Fortress can read it. The app is still open.',
     )
   }
 
@@ -1168,6 +1172,17 @@ export const parseSteelScheduleFromOcrText = (rawText = '') => {
 const recognizeImagesWithTesseract = async (imageDataUrls, { signal } = {}) => {
   const { recognizeImagesWithTesseract: run } = await import('./tesseractOcr.js')
   return run(imageDataUrls, { signal })
+}
+
+/** Offline, a Gemini 503, or a read that timed out. Not a bad drawing. */
+export const isGeminiConnectionFailure = (error, payload = null) => {
+  if (error?.needsApiKey || error?.code === 'GEMINI_NOT_CONFIGURED' || payload?.needsApiKey) return false
+  if (error?.code === 'GEMINI_TIMEOUT' || payload?.code === 'GEMINI_TIMEOUT') return true
+  if (error?.code === 'GOOGLE_UNREACHABLE' || payload?.code === 'GOOGLE_UNREACHABLE') return true
+  const status = Number(error?.status || payload?.status || 0)
+  if (status === 503 || status === 504) return true
+  const msg = String(error?.message || payload?.error || '')
+  return /offline|unreachable|failed to fetch|network|timed out|timeout|\b503\b/i.test(msg)
 }
 
 /** True when Gemini/network failed in a way that on-device OCR can continue. */
@@ -1210,7 +1225,7 @@ export const extractSteelScheduleWithTesseract = async (
       const pages = await pdfFirstPagesAsDataUrls(file, { maxPages: TESSERACT_PDF_PAGES, signal })
       if (!pages.length) {
         return visionWarningSchedule(
-          'On-device reading could not open this PDF. Upload a clearer file, or try again online so Gemini can read it. The app is still open.',
+          'On-device reading could not open this PDF. Upload a clearer file, or try again online so Fortress can read it. The app is still open.',
         )
       }
       pageCount = pages.length
@@ -1229,7 +1244,7 @@ export const extractSteelScheduleWithTesseract = async (
 
   if (!String(text || '').trim()) {
     return visionWarningSchedule(
-      'On-device reading could not read any text from this drawing. Try a clearer photo, or upload again online so Gemini can read it. The app is still open.',
+      'On-device reading could not read any text from this drawing. Try a clearer photo, or upload again online so Fortress can read it. The app is still open.',
     )
   }
 
@@ -1255,6 +1270,7 @@ export const extractSteelSchedule = async (
   const mode = provider === 'openai' ? 'gemini' : provider || 'tesseract'
   const limit = drawingLimitWarning(drawingFiles?.[0])
   if (limit) return visionWarningSchedule(limit)
+  if (!readOnline()) return visionWarningSchedule(GEMINI_CONNECTION_MESSAGE)
 
   try {
     if (mode === 'tesseract') {
@@ -1265,7 +1281,8 @@ export const extractSteelSchedule = async (
     } catch (error) {
       if (error?.name === 'AbortError') throw error
       if (isCapacityError(error)) return visionWarningSchedule(friendlyReadError(error))
-      // Gemini / Google down / missing key / model retired → on-device Tesseract.
+      if (isGeminiConnectionFailure(error)) return visionWarningSchedule(GEMINI_CONNECTION_MESSAGE)
+      // Missing key or a retired model can still use on-device Tesseract.
       if (shouldFallbackToTesseract(error)) {
         const schedule = await extractSteelScheduleWithTesseract(dataUrl, {
           drawingFiles,
@@ -1275,7 +1292,7 @@ export const extractSteelSchedule = async (
         if (schedule?.source === 'warning') return schedule
         if (error?.needsApiKey || error?.code === 'GEMINI_NOT_CONFIGURED') {
           schedule.needsApiKey = true
-          schedule.notes = `${schedule.notes || ''} Add a Gemini API key for cloud vision; OCR ran locally for now.`.trim()
+          schedule.notes = `${schedule.notes || ''} Fortress cloud reading is not set up; OCR ran locally for now.`.trim()
         }
         return schedule
       }

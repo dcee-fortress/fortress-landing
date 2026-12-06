@@ -28,6 +28,7 @@ import DrawingChatSession from './DrawingChatSession'
 import { openStoredQuotePdf } from './quotePdf'
 import GateChatSession from './GateChatSession'
 import PlanChatSession from './PlanChatSession'
+import { RODCROFT_ORIGIN } from '@/lib/hostApps'
 import RodcroftTemplate from './RodcroftTemplate'
 import PrixburgTemplate from './PrixburgTemplate'
 import CeoProjectsOverview from './CeoProjectsOverview'
@@ -98,9 +99,9 @@ const COMPANY_LOGINS = [
 
 const COMPANY_LIVE_SITES = {
   rodcroft: {
-    home: 'https://rodcroft.fortress.vercel.app/',
-    ceo: 'https://rodcroft.fortress.vercel.app/project/p-1789313935790/dashboard/ceo-dashboards',
-    label: 'rodcroft.fortress.vercel.app',
+    home: 'https://rodcroft-fortress.vercel.app/',
+    ceo: 'https://rodcroft-fortress.vercel.app/project/p-1789313935790/dashboard/ceo-dashboards',
+    label: 'rodcroft-fortress.vercel.app',
   },
   prixburg: {
     home: 'https://prixburg.vercel.app/',
@@ -3446,7 +3447,7 @@ function FabricationCalculator({
     setDrawingNote(
       localFirst
         ? 'Updating take-off on this device (local OCR)…'
-        : 'Updating the take-off…',
+        : 'Trying Fortress...',
     )
     try {
       const drawingFile =
@@ -3864,7 +3865,7 @@ function FabricationCalculator({
     setDrawingNote(
       localFirst
         ? 'Reading plan on this device with Tesseract OCR…'
-        : 'Reading the drawing…',
+        : 'Trying Fortress...',
     )
     try {
       const extracted = await extractSteelSchedule(dataUrl, {
@@ -3880,10 +3881,10 @@ function FabricationCalculator({
       if (extracted?.warning) setDrawingNote(extracted.warning)
       if (extracted?.needsApiKey) {
         setDrawingNote(
-          'Tesseract OCR finished locally with the same take-off logic. Cloud Gemini key will refresh automatically when configured on the server.',
+          'Tesseract OCR finished locally with the same take-off logic. Fortress cloud reading will start when it is configured on the server.',
         )
       } else if (extracted?.offline) {
-        setDrawingNote('On-device OCR finished (Gemini unreachable). Check quantities against the plan.')
+        setDrawingNote('On-device OCR finished (Fortress unreachable). Check quantities against the plan.')
       }
     } catch (error) {
       setDrawingNote(
@@ -3903,7 +3904,7 @@ function FabricationCalculator({
     setDrawingNote(
       localFirst
         ? 'Reading plan again on this device…'
-        : 'Reading the drawing again…',
+        : 'Trying Fortress...',
     )
     try {
       const drawingFile =
@@ -4024,10 +4025,14 @@ function FabricationCalculator({
             {aiBusy ? 'Stop & delete PDF' : 'Delete PDF'}
           </button>
           <button type="button" className="fab-go-btn" disabled={aiBusy} onClick={runAiReadAgain}>
-            {aiBusy ? 'READING PLAN…' : 'READ PLAN → DETECT TYPE'}
+            {aiBusy ? 'TRYING FORTRESS…' : 'READ PLAN → DETECT TYPE'}
           </button>
         </div>
-        {drawingNote ? <p className="fab-note fab-remember-note">{drawingNote}</p> : null}
+        {drawingNote ? (
+          <p className={aiBusy && drawingNote === 'Trying Fortress...' ? 'gemini-trying' : 'fab-note fab-remember-note'}>
+            {drawingNote}
+          </p>
+        ) : null}
       </div>
     ) : null
 
@@ -4910,7 +4915,11 @@ function FabricationCalculator({
                 REFRESH SCRIPT
               </button>
             </div>
-            {drawingNote ? <p className="fab-note fab-remember-note">{drawingNote}</p> : null}
+            {drawingNote ? (
+          <p className={aiBusy && drawingNote === 'Trying Fortress...' ? 'gemini-trying' : 'fab-note fab-remember-note'}>
+            {drawingNote}
+          </p>
+        ) : null}
             {note ? <p className="form-error">{note}</p> : null}
             <div className="fab-result-actions">
               <button type="button" className="fab-next-btn fab-btn-outline" onClick={() => goStep(2)}>
@@ -6347,6 +6356,11 @@ function App() {
     (ceoPreviewSlug === 'rodcroft' || ceoPreviewSlug === 'prixburg')
 
   useEffect(() => {
+    if (!ceoWebsitePreviewOpen || ceoPreviewSlug !== 'rodcroft') return
+    window.location.assign(`${RODCROFT_ORIGIN}/project/${RODCROFT_CHADCOMBE_PROJECT_ID}`)
+  }, [ceoWebsitePreviewOpen, ceoPreviewSlug])
+
+  useEffect(() => {
     if (ceoWebsitePreviewOpen) return
     siteStackRef.current = []
     siteIndexRef.current = 0
@@ -7337,6 +7351,10 @@ function App() {
     if (!site) return
     const slug = cleanSlug(site.slug || site.catalogId || site.name || '')
     if (!slug) return
+    if (slug === 'rodcroft') {
+      window.location.assign(`${RODCROFT_ORIGIN}/project/${RODCROFT_CHADCOMBE_PROJECT_ID}`)
+      return
+    }
     setOverlay(null)
     const suffix = projectId
       ? `/${encodeURIComponent(projectId)}${view ? `/${encodeURIComponent(view)}` : ''}`
@@ -7686,6 +7704,12 @@ function App() {
   }
 
   if (appRoute.kind === 'site') {
+    if (cleanSlug(appRoute.slug) === 'rodcroft') {
+      if (typeof window !== 'undefined') {
+        window.location.replace(`${RODCROFT_ORIGIN}/project/${RODCROFT_CHADCOMBE_PROJECT_ID}`)
+      }
+      return null
+    }
     if (siteTrialEnded(publishedSite)) {
       return (
         <div className="phone-app-shell">
@@ -7901,13 +7925,7 @@ function App() {
                   ← Dashboard
                 </button>
               </div>
-              <iframe
-                ref={previewFrameRef}
-                className="ceo-live-site-frame"
-                title="Rodcroft website"
-                src={`/project/${RODCROFT_CHADCOMBE_PROJECT_ID}`}
-                onLoad={onSiteFrameLoad}
-              />
+              <p className="shop-copy">Opening the Rodcroft website.</p>
             </section>
           )}
 

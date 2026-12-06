@@ -266,7 +266,7 @@ export default function GateChatSession({
           if (local.adopt && local.methodPatch) {
             reply += adoptMethod(local.methodPatch, local.reason)
           } else {
-            reply += `\n\n(Could not reach Gemini for live assessment.) ${local.reason}`
+            reply += `\n\n(Could not reach Fortress for live assessment.) ${local.reason}`
           }
         }
         pushMessages(makeMsg('assistant', reply))

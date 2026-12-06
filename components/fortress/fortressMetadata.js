@@ -27,7 +27,7 @@ export const subdomainLabelFor = (slugOrSite) => {
       .replace(/\.vercel\.app$/i, ''),
   )
   if (slug === 'prixburg') return 'prixburg.vercel.app'
-  if (slug === 'rodcroft') return `${slug}.${FORTRESS_SUBDOMAIN_ROOT}`
+  if (slug === 'rodcroft') return 'rodcroft-fortress.vercel.app'
   // Nested names such as zantac.fortress.vercel.app never get a certificate, so the
   // site opens on this app at /site/<slug> instead.
   return `/site/${slug}`

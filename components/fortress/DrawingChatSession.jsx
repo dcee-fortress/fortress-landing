@@ -254,7 +254,7 @@ export default function DrawingChatSession({
         'assistant',
         preferLocal
           ? 'Reading the drawing on this device (offline / local OCR)…'
-          : 'Reading the drawing…',
+          : 'Trying Fortress...',
       ),
     )
     try {
@@ -278,7 +278,7 @@ export default function DrawingChatSession({
           makeMsg(
             'assistant',
             extracted?.needsApiKey
-              ? 'Cloud Gemini is not set up (or unreachable). I read this drawing on-device with Tesseract OCR using the same take-off logic. Add a Gemini key on the server for sharper cloud vision when online.'
+              ? 'Fortress cloud reading is not set up (or unreachable). I read this drawing on-device with Tesseract OCR using the same take-off logic.'
               : 'Google was unreachable — I read this drawing on-device with Tesseract OCR using the same schedule logic. Check quantities against the plan.',
           ),
         )
@@ -302,7 +302,7 @@ export default function DrawingChatSession({
         pushMessages(
           makeMsg(
             'assistant',
-            `Drawing read failed and Gemini is not configured. Follow the API key steps that opened, then try the upload again. Detail: ${message}`,
+            `Drawing read failed because Fortress cloud reading is not configured. Follow the steps that opened, then try the upload again. Detail: ${message}`,
           ),
         )
       } else {
@@ -837,9 +837,9 @@ export default function DrawingChatSession({
       ) : null}
 
       {showGeminiHelp ? (
-        <div className="gemini-key-help" role="dialog" aria-label="Add Gemini API key">
+        <div className="gemini-key-help" role="dialog" aria-label="Fortress cloud reading">
           <div className="gemini-key-help-card">
-            <h2>Add a Gemini API key</h2>
+            <h2>Fortress cloud reading</h2>
             <p>
               Cloud drawing vision needs a free Google AI Studio key on the server. While you set that
               up, uploads still run with on-device Tesseract OCR.
@@ -928,7 +928,11 @@ export default function DrawingChatSession({
         </section>
       ) : null}
 
-      <DrawingExplainPane messages={session.messages} busy={session.busy}>
+      <DrawingExplainPane
+        messages={session.messages}
+        busy={session.busy}
+        busyLabel={online && readOnline() ? 'Trying Fortress...' : 'Reading the drawing…'}
+      >
         {showLengthsTable ? (
           <EditableMaterialTable
             mode="lengths"

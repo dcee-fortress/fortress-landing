@@ -7,7 +7,7 @@ import {
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
-export const maxDuration = 60
+export const maxDuration = 90
 
 export async function POST(request) {
   try {
@@ -22,6 +22,7 @@ export async function POST(request) {
       visionInputs,
       corrections: typeof body?.corrections === "string" ? body.corrections : "",
       ip: clientIpFromHeaders(request.headers),
+      bigPdf: body?.bigPdf === true,
     })
 
     return Response.json(result, {
@@ -47,7 +48,7 @@ export async function POST(request) {
       return Response.json(
         {
           fallback: true,
-          error: error?.code === "GEMINI_NOT_CONFIGURED" ? "Gemini not configured" : "Google unreachable",
+          error: error?.code === "GEMINI_NOT_CONFIGURED" ? "Fortress is not configured" : "Fortress is unreachable",
           code: error?.code || "GOOGLE_UNREACHABLE",
           mode: "offline",
           needsApiKey: error?.code === "GEMINI_NOT_CONFIGURED" || /not configured|GEMINI_API_KEY/i.test(String(error?.message || "")),
