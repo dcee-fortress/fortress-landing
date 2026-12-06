@@ -82,6 +82,8 @@ export default function DrawingChatSession({
   const drawingFilesRef = useRef([])
   const extractAbortRef = useRef(null)
   const [readLabel, setReadLabel] = useState('Trying Fortress...')
+  const [uploadWaitUntil, setUploadWaitUntil] = useState(0)
+  const [uploadWaitSec, setUploadWaitSec] = useState(0)
   const [showGeminiHelp, setShowGeminiHelp] = useState(false)
   const [session, setSession] = useState(() => {
     const base = createEmptyDrawingSession()
@@ -136,6 +138,22 @@ export default function DrawingChatSession({
   useEffect(() => {
     document.documentElement.style.setProperty('--drawing-chat-pad', '0px')
   }, [])
+
+  useEffect(() => {
+    if (!uploadWaitUntil) return undefined
+    const tick = () => {
+      const left = Math.ceil((uploadWaitUntil - Date.now()) / 1000)
+      if (left <= 0) {
+        setUploadWaitUntil(0)
+        setUploadWaitSec(0)
+        return
+      }
+      setUploadWaitSec(left)
+    }
+    tick()
+    const timer = setInterval(tick, 1000)
+    return () => clearInterval(timer)
+  }, [uploadWaitUntil])
 
   const patchSession = (patch) => setSession((prev) => ({ ...prev, ...patch }))
 
@@ -279,6 +297,11 @@ export default function DrawingChatSession({
       })
       if (signal?.aborted) return null
       if (extracted?.source === 'warning') {
+        if (extracted.rateLimited) {
+          const seconds = Math.max(1, Number(extracted.retryAfterSec) || 60)
+          setUploadWaitUntil(Date.now() + seconds * 1000)
+          setUploadWaitSec(seconds)
+        }
         pushMessages(makeMsg('assistant', extracted.warning))
         return null
       }
@@ -327,6 +350,17 @@ export default function DrawingChatSession({
   }
 
   const onFileChange = async (event) => {
+    if (uploadWaitUntil > Date.now()) {
+      event.target.value = ''
+      const left = Math.max(1, Math.ceil((uploadWaitUntil - Date.now()) / 1000))
+      pushMessages(
+        makeMsg(
+          'assistant',
+          `You have reached 10 drawing uploads in one minute. Wait ${left} seconds, then you can upload again.`,
+        ),
+      )
+      return
+    }
     const picked = [...(event.target.files || [])]
     if (!picked.length) return
     const files = picked.slice(0, 8)
@@ -931,9 +965,14 @@ export default function DrawingChatSession({
                   accept="image/*,application/pdf"
                   multiple
                   onChange={onFileChange}
-                  disabled={session.busy}
+                  disabled={session.busy || uploadWaitSec > 0}
                 />
               </label>
+              {uploadWaitSec > 0 ? (
+                <p className="fab-freemium-alert" role="status">
+                  You have reached 10 drawing uploads in one minute. Wait {uploadWaitSec} seconds, then you can upload again.
+                </p>
+              ) : null}
               <p className="fab-note">
                 Choose one PDF or up to 8. Steel drawings around 4 MB are read in full. Hand-drawn plans work too.
               </p>

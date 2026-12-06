@@ -3822,6 +3822,13 @@
   background: #ece7df;
 }
 
+.fab-viewer-pages {
+  max-height: 70vh;
+  overflow: auto;
+  display: grid;
+  gap: 10px;
+}
+
 .fab-mini-preview {
   border: 0;
   padding: 0;

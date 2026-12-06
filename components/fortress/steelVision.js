@@ -825,6 +825,22 @@ const shrinkImageDataUrl = (dataUrl, { maxEdge = 1800, quality = 0.84 } = {}) =>
     image.src = dataUrl
   })
 
+const fortressDeviceId = () => {
+  const key = 'fortress-device-id'
+  try {
+    const existing = window.localStorage.getItem(key)
+    if (existing) return existing
+    const created =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `dev-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    window.localStorage.setItem(key, created)
+    return created
+  } catch {
+    return 'device'
+  }
+}
+
 const postVisionExtract = async (visionInputs, { corrections = '', signal, bigPdf = false } = {}) => {
   const waitMs = bigPdf ? 85_000 : 55_000
   const timer = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(waitMs) : null
@@ -838,10 +854,31 @@ const postVisionExtract = async (visionInputs, { corrections = '', signal, bigPd
         visionInputs,
         corrections: String(corrections || '').trim() || undefined,
         bigPdf: Boolean(bigPdf),
+        deviceId: fortressDeviceId(),
       }),
       signal: combined || undefined,
     })
     const payload = await response.json().catch(() => ({}))
+    if (payload?.code === 'FORTRESS_BUSY') {
+      const busy = new Error(
+        payload?.error || 'Fortress is busy reading other drawings. Wait a few seconds and upload again.',
+      )
+      busy.code = 'FORTRESS_BUSY'
+      throw busy
+    }
+    if (response.status === 429 || payload?.code === 'RATE_LIMIT') {
+      const retryAfterSec = Math.max(
+        1,
+        Number(payload?.retryAfterSec || response.headers.get('Retry-After') || 60),
+      )
+      const limited = new Error(
+        payload?.error ||
+          `You have reached 10 drawing uploads in one minute. Wait ${retryAfterSec} seconds, then you can upload again.`,
+      )
+      limited.code = 'RATE_LIMIT'
+      limited.retryAfterSec = retryAfterSec
+      throw limited
+    }
     return { response, payload }
   } catch (error) {
     if (signal?.aborted) throw error
@@ -995,7 +1032,7 @@ export const extractSteelScheduleWithGemini = async (
       }))
     } catch (error) {
       if (error?.name === 'AbortError') throw error
-      if (error?.code === 'GEMINI_TIMEOUT') throw error
+      if (error?.code === 'GEMINI_TIMEOUT' || error?.code === 'RATE_LIMIT' || error?.code === 'FORTRESS_BUSY') throw error
       const unreachable = new Error('Google unreachable')
       unreachable.code = 'GOOGLE_UNREACHABLE'
       unreachable.fallback = true
@@ -1375,6 +1412,21 @@ export const extractSteelSchedule = async (
       return await extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal, onProgress })
     } catch (error) {
       if (error?.name === 'AbortError') throw error
+      if (error?.code === 'FORTRESS_BUSY') {
+        return visionWarningSchedule(
+          error.message || 'Fortress is busy reading other drawings. Wait a few seconds and upload again. The app is still open.',
+        )
+      }
+      if (error?.code === 'RATE_LIMIT') {
+        const seconds = Math.max(1, Number(error.retryAfterSec) || 60)
+        const schedule = visionWarningSchedule(
+          error.message ||
+            `You have reached 10 drawing uploads in one minute. Wait ${seconds} seconds, then you can upload again.`,
+        )
+        schedule.rateLimited = true
+        schedule.retryAfterSec = seconds
+        return schedule
+      }
       if (isCapacityError(error)) return visionWarningSchedule(friendlyReadError(error))
       if (isGeminiConnectionFailure(error)) return visionWarningSchedule(GEMINI_CONNECTION_MESSAGE)
       // Missing key or a retired model can still use on-device Tesseract.

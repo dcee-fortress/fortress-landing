@@ -22,6 +22,7 @@ export async function POST(request) {
       visionInputs,
       corrections: typeof body?.corrections === "string" ? body.corrections : "",
       ip: clientIpFromHeaders(request.headers),
+      deviceId: typeof body?.deviceId === "string" ? body.deviceId : "",
       bigPdf: body?.bigPdf === true,
     })
 
@@ -32,6 +33,15 @@ export async function POST(request) {
       },
     })
   } catch (error) {
+    if (error?.code === "FORTRESS_BUSY") {
+      return Response.json(
+        {
+          error: error.message,
+          code: "FORTRESS_BUSY",
+        },
+        { status: 429 },
+      )
+    }
     if (error?.code === "GEMINI_TIMEOUT") {
       return Response.json(
         { error: "Drawing read timed out", code: "GEMINI_TIMEOUT" },
@@ -64,6 +74,13 @@ export async function POST(request) {
       headers["X-RateLimit-Limit"] = String(DRAWING_RATE_LIMIT)
       headers["X-RateLimit-Remaining"] = "0"
     }
-    return Response.json({ error: error?.message || "Vision extract failed" }, { status, headers })
+    return Response.json(
+      {
+        error: error?.message || "Vision extract failed",
+        code: error?.code || (status === 429 ? "RATE_LIMIT" : undefined),
+        retryAfterSec: error?.retryAfterSec,
+      },
+      { status, headers },
+    )
   }
 }

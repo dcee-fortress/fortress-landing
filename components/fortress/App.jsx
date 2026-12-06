@@ -3575,18 +3575,50 @@ function FabricationCalculator({
     window.open(href, '_blank', 'noopener,noreferrer')
   }
 
-  const openDrawing = () => {
-    const src = project.drawingPreviewUrl || project.drawing
-    if (!src) return
-    setDrawingViewer({
-      src,
-      name: project.drawingName || 'Drawing',
-      kind:
-        project.drawingKind ||
-        (String(src).startsWith('blob:') || String(src).startsWith('data:application/pdf')
-          ? 'pdf'
-          : 'image'),
-    })
+  const openDrawing = async () => {
+    const name = project.drawingName || 'Drawing'
+    const file = await resolveProjectDrawingFile(project, drawingFileRef.current)
+    const preview = String(project.drawingPreviewUrl || '')
+    const drawing = String(project.drawing || '')
+    const pdf =
+      project.drawingKind === 'pdf' ||
+      /pdf/i.test(file?.type || '') ||
+      /\.pdf$/i.test(name) ||
+      drawing.startsWith('data:application/pdf') ||
+      /\.pdf$/i.test(preview)
+    if (pdf && (file || preview.startsWith('blob:'))) {
+      const src = file ? URL.createObjectURL(file) : preview
+      if (file) drawingFileRef.current = file
+      setDrawingViewer({ src, name, kind: 'pdf', pages: [], opening: true })
+      try {
+        const source = file || (await fetch(preview).then((response) => response.blob()))
+        const { pdfFirstPagesAsDataUrls } = await import('./pdfPageImages')
+        const pages = await pdfFirstPagesAsDataUrls(source, {
+          maxPages: 15,
+          scale: 1.25,
+          maxEdge: 1600,
+          quality: 0.86,
+        })
+        setDrawingViewer({
+          src,
+          name,
+          kind: 'pdf',
+          pages: [...pages],
+          opening: false,
+          truncated: Boolean(pages.truncated),
+          pageCount: pages.pageCount || pages.length,
+        })
+      } catch {
+        setDrawingViewer({ src, name, kind: 'pdf', pages: [], opening: false })
+      }
+      return
+    }
+    const src = preview || drawing
+    if (!src || src.endsWith('base64,')) {
+      setDrawingNote('This drawing is no longer on the phone. Upload the PDF again to open it.')
+      return
+    }
+    setDrawingViewer({ src, name, kind: 'image', pages: [], opening: false })
   }
 
   const applySavedPricing = (pricingPatch, { persist = true } = {}) => {
@@ -5578,11 +5610,28 @@ function FabricationCalculator({
                 Close
               </button>
             </div>
-            {drawingViewer.kind === 'pdf' ? (
+            {drawingViewer.opening ? <p className="gemini-trying">Opening the drawing...</p> : null}
+            {drawingViewer.kind === 'pdf' && drawingViewer.pages?.length ? (
+              <div className="fab-viewer-pages">
+                {drawingViewer.pages.map((page, index) => (
+                  <img
+                    key={`${drawingViewer.name}-${index}`}
+                    className="fab-viewer-image"
+                    src={page}
+                    alt={`${drawingViewer.name} page ${index + 1}`}
+                  />
+                ))}
+                {drawingViewer.truncated ? (
+                  <p className="fab-note">
+                    Showing the first {drawingViewer.pages.length} of {drawingViewer.pageCount} pages.
+                  </p>
+                ) : null}
+              </div>
+            ) : drawingViewer.kind === 'pdf' && !drawingViewer.opening ? (
               <iframe className="fab-viewer-frame" title={drawingViewer.name} src={drawingViewer.src} />
-            ) : (
+            ) : !drawingViewer.opening ? (
               <img className="fab-viewer-image" src={drawingViewer.src} alt={drawingViewer.name} />
-            )}
+            ) : null}
             <a className="fab-next-btn fab-btn-outline" href={drawingViewer.src} target="_blank" rel="noreferrer">
               Open in new tab
             </a>
