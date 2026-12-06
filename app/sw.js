@@ -1,10 +1,18 @@
 import { defaultCache } from "@serwist/next/worker"
 import { Serwist, CacheFirst, ExpirationPlugin } from "serwist"
+import { appHomeForHost, isRodcroftHost, RODCROFT_PROJECT_PATH } from "../lib/hostApps.js"
 
-const PAGE_CACHE = "rodcroft-pages-v16"
-const STATIC_CACHE = "rodcroft-static-v16"
-const RSC_CACHE = "rodcroft-rsc-v16"
-const START_URL = "/project/p-1789313935790"
+const PAGE_CACHE = "rodcroft-pages-v17"
+const STATIC_CACHE = "rodcroft-static-v17"
+const RSC_CACHE = "rodcroft-rsc-v17"
+
+function homePath() {
+  return appHomeForHost(self.location.hostname)
+}
+
+function offlineLabel() {
+  return isRodcroftHost(self.location.hostname) ? "Opening Rodcroft…" : "Opening Fortress…"
+}
 /** When no cache exists, wait this long for network before falling through. */
 const NETWORK_TIMEOUT_MS = 1200
 const LEGACY_CACHES = [
@@ -53,6 +61,9 @@ const LEGACY_CACHES = [
   "rodcroft-pages-v15",
   "rodcroft-static-v15",
   "rodcroft-rsc-v15",
+  "rodcroft-pages-v16",
+  "rodcroft-static-v16",
+  "rodcroft-rsc-v16",
 ]
 
 function isRscRequest(request) {
@@ -101,6 +112,15 @@ async function matchCachedPage(pathnameWithSearch) {
 /** Last-resort shell when offline and the exact route was never cached. */
 async function matchOfflineShellFallback(pathnameWithSearch) {
   const cache = await caches.open(PAGE_CACHE)
+  if (!isRodcroftHost(self.location.hostname)) {
+    const home = "/"
+    return (
+      (await cache.match(home)) ||
+      (await cache.match(new URL(home, self.location.origin).href)) ||
+      (await caches.match("/~offline")) ||
+      null
+    )
+  }
   try {
     const wanted = new URL(pathnameWithSearch, self.location.origin)
     const match = wanted.pathname.match(/^\/project\/([^/]+)/)
@@ -114,9 +134,10 @@ async function matchOfflineShellFallback(pathnameWithSearch) {
   } catch {
     /* ignore */
   }
+  const home = homePath()
   return (
-    (await cache.match(START_URL)) ||
-    (await cache.match(new URL(START_URL, self.location.origin).href)) ||
+    (await cache.match(home)) ||
+    (await cache.match(new URL(home, self.location.origin).href)) ||
     (await caches.match("/~offline")) ||
     null
   )
@@ -168,6 +189,12 @@ async function revalidateNavigation(request, pathKey, absoluteHref) {
  */
 async function handleNavigationRequest({ request, event }) {
   const url = new URL(request.url)
+  if (
+    !isRodcroftHost(url.hostname) &&
+    (url.pathname === RODCROFT_PROJECT_PATH || url.pathname.startsWith(`${RODCROFT_PROJECT_PATH}/`))
+  ) {
+    return Response.redirect(new URL("/", url.origin).href, 302)
+  }
   const pathKey = url.pathname + url.search
   const offline = isDeviceOffline()
 
@@ -190,7 +217,7 @@ async function handleNavigationRequest({ request, event }) {
   if (offline) {
     const shell = await matchOfflineShellFallback(pathKey)
     if (shell) return shell
-    return new Response("Opening Rodcroft…", {
+    return new Response(offlineLabel(), {
       status: 200,
       headers: { "Content-Type": "text/html; charset=utf-8" },
     })
@@ -212,7 +239,7 @@ async function handleNavigationRequest({ request, event }) {
     } catch {
       const shell = await matchOfflineShellFallback(pathKey)
       if (shell) return shell
-      return new Response("Opening Rodcroft…", {
+      return new Response(offlineLabel(), {
         status: 200,
         headers: { "Content-Type": "text/html; charset=utf-8" },
       })

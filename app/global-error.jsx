@@ -1,17 +1,17 @@
 "use client"
 
 import { useEffect } from "react"
-import { APP_BRAND } from "@/lib/appBrand"
-import { RODCROFT_CHADCOMBE_PROJECT_ID } from "@/lib/projectList"
+import { appHomeForHost, isRodcroftHost } from "@/lib/hostApps"
 
-const HOME = `/project/${RODCROFT_CHADCOMBE_PROJECT_ID}`
+const homeNow = () =>
+  appHomeForHost(typeof window !== "undefined" ? window.location.hostname : "")
 
 export default function GlobalError({ reset }) {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
         const last = window.sessionStorage.getItem("rodcroft-last-path")
-        if (last && last.startsWith("/project/")) {
+        if (isRodcroftHost(window.location.hostname) && last && last.startsWith("/project/")) {
           window.location.replace(last)
           return
         }
@@ -26,7 +26,7 @@ export default function GlobalError({ reset }) {
           /* fall through */
         }
       }
-      window.location.replace(HOME)
+      window.location.replace(homeNow())
     }, 200)
     return () => window.clearTimeout(timer)
   }, [reset])
@@ -46,7 +46,9 @@ export default function GlobalError({ reset }) {
             textAlign: "center",
           }}
         >
-          <p style={{ margin: 0, fontSize: "0.875rem", color: "#71717a" }}>{APP_BRAND}</p>
+          <p style={{ margin: 0, fontSize: "0.875rem", color: "#71717a" }}>
+            {typeof window !== "undefined" && isRodcroftHost(window.location.hostname) ? "Rodcroft" : "Fortress"}
+          </p>
           <h1 style={{ margin: 0, fontSize: "1.25rem", color: "#18181b" }}>
             Opening your saved workspace…
           </h1>

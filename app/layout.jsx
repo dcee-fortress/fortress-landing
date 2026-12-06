@@ -1,5 +1,6 @@
 import './globals.css'
-import { APP_BRAND } from '@/lib/appBrand'
+import { headers } from 'next/headers'
+import { isRodcroftHost } from '@/lib/hostApps'
 import OfflineAppBootstrap from '@/components/project/OfflineAppBootstrap'
 
 export default function RootLayout({ children }) {
@@ -21,17 +22,22 @@ export const viewport = {
   themeColor: "#18181b",
 }
 
-export const metadata = {
+export async function generateMetadata() {
+  const host = (await headers()).get('host') || ''
+  const rodcroft = isRodcroftHost(host)
+  const brand = rodcroft ? 'Rodcroft' : 'Fortress'
+  return {
   title: {
-    default: APP_BRAND,
-    template: `%s | ${APP_BRAND}`,
+    default: brand,
+    template: `%s | ${brand}`,
   },
-  description:
-    'Rodcroft quantity survey and project dashboards — install to your home screen and keep working offline.',
-  applicationName: APP_BRAND,
+  description: rodcroft
+    ? 'Rodcroft quantity survey and project dashboards — install to your home screen and keep working offline.'
+    : 'Fortress — buy a website, upload photos, and open a fabrication app.',
+  applicationName: brand,
   appleWebApp: {
     capable: true,
-    title: APP_BRAND,
+    title: brand,
     statusBarStyle: "default",
   },
   formatDetection: {
@@ -45,4 +51,5 @@ export const metadata = {
     ],
     apple: [{ url: '/icons/rodcroft-192.png', sizes: '192x192', type: 'image/png' }],
   },
+  }
 }

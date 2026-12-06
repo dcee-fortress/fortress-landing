@@ -1,15 +1,19 @@
-import { APP_BRAND } from "@/lib/appBrand"
-import { RODCROFT_CHADCOMBE_PROJECT_ID } from "@/lib/projectList"
+import { headers } from "next/headers"
+import { appHomeForHost, isRodcroftHost } from "@/lib/hostApps"
 
-/** Installable Rodcroft home-screen app (PWA + Capacitor WebView). */
-export default function manifest() {
+/** Each domain installs only its own app. */
+export default async function manifest() {
+  const host = (await headers()).get("host") || ""
+  const rodcroft = isRodcroftHost(host)
+  const brand = rodcroft ? "Rodcroft" : "Fortress"
   return {
     id: "/",
-    name: APP_BRAND,
-    short_name: APP_BRAND,
-    description:
-      "Rodcroft quantity survey, valuations, rate build-up, and site tools — works offline after install.",
-    start_url: `/project/${RODCROFT_CHADCOMBE_PROJECT_ID}`,
+    name: brand,
+    short_name: brand,
+    description: rodcroft
+      ? "Rodcroft quantity survey, valuations, rate build-up, and site tools — works offline after install."
+      : "Fortress — buy a website, upload photos, and open a fabrication app.",
+    start_url: appHomeForHost(host),
     scope: "/",
     display: "standalone",
     orientation: "any",
