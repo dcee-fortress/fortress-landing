@@ -1368,7 +1368,17 @@ const withCompanyAccounts = (list) => {
     }
     accounts[index] = account
   })
-  return accounts
+  if (!FAB_SUBSCRIPTION_TIER_HIDDEN) return accounts
+  const openUntil = Date.now() + 365 * 24 * 60 * 60 * 1000
+  return accounts.map((account) => ({
+    ...account,
+    websites: (account.websites || []).map((site) => {
+      if (site?.systemType !== 'fabrication') return site
+      const paidUntil = Number(site.paidUntil) > Date.now() ? site.paidUntil : openUntil
+      if (site.billingStatus === 'paid' && site.paidUntil === paidUntil) return site
+      return { ...site, billingStatus: 'paid', fabPlan: site.fabPlan || 'month', paidUntil }
+    }),
+  }))
 }
 
 const readHashPath = () => {
@@ -4161,20 +4171,21 @@ function FabricationCalculator({
               Upload any drawing. The app reads this plan only (same file can reuse memory), shows a take-off script to
               confirm, then unit prices and quotation.
             </p>
-            {!subActive ? (
+            {!FAB_SUBSCRIPTION_TIER_HIDDEN && !subActive ? (
               <p className="fab-freemium-meter" role="status">
                 $100/month. Pay first, or start a 14 day free trial from Buy CEO Website.
               </p>
-            ) : (
+            ) : null}
+            {!FAB_SUBSCRIPTION_TIER_HIDDEN && subActive ? (
               <p className="fab-freemium-meter fab-freemium-meter-active" role="status">
-                {FAB_SUBSCRIPTION_TIER_HIDDEN
-                  ? 'Calculator is open — drawings and quotes work on this device.'
-                  : trialActive
-                    ? `14 day trial active until ${new Date(Number(site?.trialUntil)).toLocaleDateString()}`
-                    : 'Subscription active — unlimited drawings and gate quotes'}
+                {trialActive
+                  ? `14 day trial active until ${new Date(Number(site?.trialUntil)).toLocaleDateString()}`
+                  : 'Subscription active — unlimited drawings and gate quotes'}
               </p>
-            )}
-            {freemiumNote ? <p className="fab-freemium-alert">{freemiumNote}</p> : null}
+            ) : null}
+            {!FAB_SUBSCRIPTION_TIER_HIDDEN && freemiumNote ? (
+              <p className="fab-freemium-alert">{freemiumNote}</p>
+            ) : null}
             <button type="button" className="fab-hero-btn" onClick={startNewProject}>
               CREATE PROJECT
             </button>
@@ -4224,12 +4235,14 @@ function FabricationCalculator({
                 ? 'Name the job, then upload a drawing — or price a gate with no drawing.'
                 : 'Name the job, then upload a drawing — or price a gate with no drawing. Payment or an active 14 day trial is required.'}
             </p>
-            {!subActive ? (
+            {!FAB_SUBSCRIPTION_TIER_HIDDEN && !subActive ? (
               <p className="fab-freemium-meter" role="status">
                 $100/month. Pay first, or use an active 14 day trial.
               </p>
             ) : null}
-            {freemiumNote ? <p className="fab-freemium-alert">{freemiumNote}</p> : null}
+            {!FAB_SUBSCRIPTION_TIER_HIDDEN && freemiumNote ? (
+              <p className="fab-freemium-alert">{freemiumNote}</p>
+            ) : null}
             <label className="fab-field">
               Project name
               <input
@@ -4333,12 +4346,14 @@ function FabricationCalculator({
             {!project.planKind ? (
               <p className="fab-note">Choose what to price — Zimbabwe shop formulas, no drawing needed.</p>
             ) : null}
-            {!subActive ? (
+            {!FAB_SUBSCRIPTION_TIER_HIDDEN && !subActive ? (
               <p className="fab-freemium-meter" role="status">
                 $100/month. Pay first, or use an active 14 day trial.
               </p>
             ) : null}
-            {freemiumNote ? <p className="fab-freemium-alert">{freemiumNote}</p> : null}
+            {!FAB_SUBSCRIPTION_TIER_HIDDEN && freemiumNote ? (
+              <p className="fab-freemium-alert">{freemiumNote}</p>
+            ) : null}
 
             {!canStartGateQuote && !freemiumConsumedForProject ? (
               <div className="drawing-paywall">
@@ -6053,6 +6068,7 @@ function App() {
       (account.websites || []).some(
         (site) =>
           !site.catalogId &&
+          site.systemType !== 'fabrication' &&
           site.billingStatus === 'trial' &&
           Number(site.trialUntil) > 0 &&
           now > Number(site.trialUntil),
@@ -6063,7 +6079,7 @@ function App() {
       previous.map((account) => {
         let siteChanged = false
         const websites = (account.websites || []).map((site) => {
-          if (site.catalogId || site.billingStatus !== 'trial') return site
+          if (site.catalogId || site.systemType === 'fabrication' || site.billingStatus !== 'trial') return site
           if (!(Number(site.trialUntil) > 0) || now <= Number(site.trialUntil)) return site
           siteChanged = true
           return { ...site, billingStatus: 'paused' }

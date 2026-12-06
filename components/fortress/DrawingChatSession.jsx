@@ -70,11 +70,6 @@ export default function DrawingChatSession({
   onOpenDrawing,
   onGuardUpload,
   onConsumeFreeUpload,
-  onRequireSubscription,
-  canUploadDrawing = true,
-  freeDrawsLeft = 0,
-  subscriptionActive = false,
-  freemiumNote = '',
   jobTypeLabel,
 }) {
   const fileRef = useRef(null)
@@ -365,15 +360,8 @@ export default function DrawingChatSession({
     if (!picked.length) return
     const files = picked.slice(0, 8)
     const file = files[0]
-    if (!canUploadDrawing || onGuardUpload?.() === false) {
+    if (onGuardUpload?.() === false) {
       event.target.value = ''
-      onRequireSubscription?.()
-      pushMessages(
-        makeMsg(
-          'assistant',
-          'Free drawing uploads are used up. Open Subscriptions and pay $100/month to upload more plans.',
-        ),
-      )
       return
     }
     // Upload always proceeds locally; vision falls back to Tesseract when Gemini/network fails.
@@ -382,7 +370,6 @@ export default function DrawingChatSession({
       event.target.value = ''
       return
     }
-    const leftAfter = consumed && typeof consumed.left === 'number' ? consumed.left : null
     try {
       extractAbortRef.current?.abort()
     } catch {
@@ -462,20 +449,10 @@ export default function DrawingChatSession({
       if (!nextProject || controller.signal.aborted) return
       const explanation = buildDrawingExplanation(nextProject)
       refreshLinesFromProject(nextProject, { phase: 'explain' })
-      let freemiumLine = ''
-      if (!subscriptionActive && leftAfter != null) {
-        if (leftAfter === 2) {
-          freemiumLine = '\n\n⚠ 2 free uses left — after that you need a subscription to upload more drawings.'
-        } else if (leftAfter === 0) {
-          freemiumLine = '\n\nThat was your last free drawing upload. Subscribe to upload more plans.'
-        } else if (leftAfter > 0) {
-          freemiumLine = `\n\n(${leftAfter} free drawing upload${leftAfter === 1 ? '' : 's'} left.)`
-        }
-      }
       pushMessages(
         makeMsg(
           'assistant',
-          `Recognised as ${jobTypeLabel?.(nextProject.jobType, nextProject.drawingType) || nextProject.jobType}.\n\n${explanation}${freemiumLine}`,
+          `Recognised as ${jobTypeLabel?.(nextProject.jobType, nextProject.drawingType) || nextProject.jobType}.\n\n${explanation}`,
         ),
       )
     } catch (err) {
@@ -889,7 +866,6 @@ export default function DrawingChatSession({
           >
             {session.busy ? 'Stop & delete' : 'Delete PDF'}
           </button>
-          {!subscriptionActive ? <span className="fab-freemium-sticker fab-freemium-sticker-sm">Freemium</span> : null}
         </div>
       ) : null}
 
@@ -936,7 +912,6 @@ export default function DrawingChatSession({
         <div>
           <div className="fab-title-row">
             <p className="eyebrow">Drawing session</p>
-            {!subscriptionActive ? <span className="fab-freemium-sticker fab-freemium-sticker-sm">Freemium</span> : null}
           </div>
           <h1>{project.name || 'Untitled project'}</h1>
           {project.jobType ? (
@@ -944,49 +919,30 @@ export default function DrawingChatSession({
           ) : (
             <p className="fab-note">Upload a plan to begin. Type next after each explanation.</p>
           )}
-          {!subscriptionActive ? (
-            <p className="fab-freemium-meter" role="status">
-              $100/month. Pay first, or use an active 14 day trial.
-            </p>
-          ) : null}
-          {freemiumNote ? <p className="fab-freemium-alert">{freemiumNote}</p> : null}
         </div>
       </header>
 
       {phase === 'upload' || !project.drawing ? (
         <section className="drawing-upload-card">
-          {canUploadDrawing ? (
-            <>
-              <label className="fab-field">
-                Upload photo / PDF (CAD, scan, or hand-drawn sketch)
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="image/*,application/pdf"
-                  multiple
-                  onChange={onFileChange}
-                  disabled={session.busy || uploadWaitSec > 0}
-                />
-              </label>
-              {uploadWaitSec > 0 ? (
-                <p className="fab-freemium-alert" role="status">
-                  You have reached 10 drawing uploads in one minute. Wait {uploadWaitSec} seconds, then you can upload again.
-                </p>
-              ) : null}
-              <p className="fab-note">
-                Choose one PDF or up to 8. Steel drawings around 4 MB are read in full. Hand-drawn plans work too.
-              </p>
-            </>
-          ) : (
-            <div className="drawing-paywall">
-              <p className="fab-freemium-alert">
-                The fabrication calculator is $100/month. Pay first, or use an active 14 day trial.
-              </p>
-              <button type="button" className="fab-next-btn" onClick={() => onRequireSubscription?.()}>
-                View subscriptions
-              </button>
-            </div>
-          )}
+          <label className="fab-field">
+            Upload photo / PDF (CAD, scan, or hand-drawn sketch)
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*,application/pdf"
+              multiple
+              onChange={onFileChange}
+              disabled={session.busy || uploadWaitSec > 0}
+            />
+          </label>
+          {uploadWaitSec > 0 ? (
+            <p className="fab-freemium-alert" role="status">
+              You have reached 10 drawing uploads in one minute. Wait {uploadWaitSec} seconds, then you can upload again.
+            </p>
+          ) : null}
+          <p className="fab-note">
+            Choose one PDF or up to 8. Steel drawings around 4 MB are read in full. Hand-drawn plans work too.
+          </p>
           {session.error ? <p className="form-error">{session.error}</p> : null}
         </section>
       ) : null}
