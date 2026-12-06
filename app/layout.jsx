@@ -1,12 +1,14 @@
 import './globals.css'
 import { headers } from 'next/headers'
 import { isRodcroftHost } from '@/lib/hostApps'
+import HostDocumentTitle from '@/components/fortress/HostDocumentTitle'
 import OfflineAppBootstrap from '@/components/project/OfflineAppBootstrap'
 
 export default function RootLayout({ children }) {
 	return (
 		<html lang="en" suppressHydrationWarning>
       <body className="min-h-dvh font-sans antialiased" style={{ backgroundColor: "#f4f4f5", color: "#09090b" }} suppressHydrationWarning>
+        <HostDocumentTitle />
         <OfflineAppBootstrap />
 				{children}
 			</body>
