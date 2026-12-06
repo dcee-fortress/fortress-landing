@@ -206,7 +206,41 @@ async function putPageCache(pathKey, absoluteHref, response) {
   await Promise.all([
     cache.put(pathKey, stored.clone()).catch(() => {}),
     absoluteHref ? cache.put(absoluteHref, stored.clone()).catch(() => {}) : Promise.resolve(),
+    warmStaticAssets(stored.clone()),
   ])
+}
+
+/** Saved HTML still needs its scripts on the phone, or airplane mode opens a blank page. */
+async function warmStaticAssets(response) {
+  const contentType = response.headers.get("content-type") || ""
+  if (!contentType.includes("text/html")) return
+  let html = ""
+  try {
+    html = await response.text()
+  } catch {
+    return
+  }
+  const urls = []
+  const pattern = /(?:src|href)="(\/_next\/static\/[^"]+)"/g
+  let match = pattern.exec(html)
+  while (match && urls.length < 40) {
+    urls.push(match[1])
+    match = pattern.exec(html)
+  }
+  if (!urls.length) return
+  const cache = await caches.open(STATIC_CACHE)
+  await Promise.all(
+    urls.map(async (path) => {
+      const absolute = new URL(path, self.location.origin).href
+      if (await cache.match(absolute)) return
+      try {
+        const asset = await fetch(absolute)
+        if (asset.ok) await cache.put(absolute, asset)
+      } catch {
+        /* next online open fills anything still missing */
+      }
+    })
+  )
 }
 
 function offlineShellDocument() {

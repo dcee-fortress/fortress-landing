@@ -11,7 +11,7 @@ import {
 } from "@/lib/groveClientStore"
 import { SYNC_STATUS_EVENT } from "@/lib/syncStatus"
 import { isRodcroftHost } from "@/lib/hostApps"
-import { DASHBOARD_VIEWS } from "@/lib/projectRoutes"
+import { DASHBOARD_VIEWS, PROJECT_HOME_HUBS } from "@/lib/projectRoutes"
 import {
   getOfflinePendingCount,
   hasOfflineQueue,
@@ -129,11 +129,7 @@ export default function OfflineAppBootstrap() {
 
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange)
 
-    /**
-     * Save the installed Rodcroft screens on this phone.
-     * After this online pass, those screens open with no data. New entries stay
-     * on the device and upload only when a connection is back.
-     */
+    /** Save the installed Rodcroft screens on this phone while a connection is available. */
     const prefetchShell = () => {
       if (!readOnline() || cancelled) return
       const paths = new Set([
@@ -151,23 +147,44 @@ export default function OfflineAppBootstrap() {
       if (match) {
         const root = match[1]
         paths.add(root)
-        for (const view of Object.keys(DASHBOARD_VIEWS)) {
-          paths.add(`${root}/dashboard/${view}`)
-        }
+        for (const hub of PROJECT_HOME_HUBS) paths.add(`${root}/dashboard/${hub.view}`)
+        for (const view of Object.keys(DASHBOARD_VIEWS)) paths.add(`${root}/dashboard/${view}`)
         ;[
-          `${root}/dashboard/fuel-schedule/fuel-received/daily`,
           `${root}/dashboard/qs-overview/daily`,
+          `${root}/dashboard/qs-overview/weekly`,
+          `${root}/dashboard/qs-overview/monthly`,
+          `${root}/dashboard/qs-overview/project-to-date`,
+          `${root}/dashboard/rate-analysis/actual-cost`,
+          `${root}/dashboard/fuel-schedule/daily`,
+          `${root}/dashboard/fuel-schedule/weekly`,
+          `${root}/dashboard/fuel-schedule/monthly`,
+          `${root}/dashboard/fuel-schedule/project-to-date`,
+          `${root}/dashboard/fuel-schedule/fuel-received/daily`,
+          `${root}/dashboard/material-schedule/on-site/daily`,
+          `${root}/dashboard/material-schedule/material-received/daily`,
+          `${root}/dashboard/material-schedule/bulk-material-request/daily`,
           `${root}/dashboard/site-reports/daily`,
-          `${root}/dashboard/plant-on-site/plant-hours`,
+          `${root}/dashboard/site-reports/weekly`,
+          `${root}/dashboard/site-reports/monthly`,
         ].forEach((path) => paths.add(path))
       }
-      for (const path of paths) {
+      const list = [...paths]
+      let index = 0
+      const next = () => {
+        if (cancelled || !readOnline() || index >= list.length) return
+        const path = list[index]
+        index += 1
         void fetch(path, {
           credentials: "same-origin",
           cache: "no-cache",
           headers: { Accept: "text/html" },
-        }).catch(() => {})
+        })
+          .catch(() => {})
+          .finally(() => {
+            window.setTimeout(next, 200)
+          })
       }
+      next()
     }
 
     void navigator.serviceWorker
