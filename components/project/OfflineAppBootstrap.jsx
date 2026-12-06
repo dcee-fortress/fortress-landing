@@ -11,6 +11,7 @@ import {
 } from "@/lib/groveClientStore"
 import { SYNC_STATUS_EVENT } from "@/lib/syncStatus"
 import { isRodcroftHost } from "@/lib/hostApps"
+import { DASHBOARD_VIEWS } from "@/lib/projectRoutes"
 import {
   getOfflinePendingCount,
   hasOfflineQueue,
@@ -128,7 +129,11 @@ export default function OfflineAppBootstrap() {
 
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange)
 
-    /** Warm a small shell cache after sync settles — avoid flooding the network on load. */
+    /**
+     * Save the installed Rodcroft screens on this phone.
+     * After this online pass, those screens open with no data. New entries stay
+     * on the device and upload only when a connection is back.
+     */
     const prefetchShell = () => {
       if (!readOnline() || cancelled) return
       const paths = new Set([
@@ -136,23 +141,30 @@ export default function OfflineAppBootstrap() {
         window.location.pathname.replace(/\/$/, "") || "/",
         "/~offline",
       ])
+      try {
+        const last = window.sessionStorage.getItem("rodcroft-last-path")
+        if (last && last.startsWith("/project/")) paths.add(last)
+      } catch {
+        /* ignore */
+      }
       const match = window.location.pathname.match(/^(\/project\/[^/]+)/)
       if (match) {
         const root = match[1]
+        paths.add(root)
+        for (const view of Object.keys(DASHBOARD_VIEWS)) {
+          paths.add(`${root}/dashboard/${view}`)
+        }
         ;[
-          root,
-          `${root}/dashboard/qs-overview`,
-          `${root}/dashboard/rate-analysis`,
-          `${root}/dashboard/qs-schedules`,
-          `${root}/dashboard/fuel-schedule`,
           `${root}/dashboard/fuel-schedule/fuel-received/daily`,
-          `${root}/dashboard/material-schedule`,
+          `${root}/dashboard/qs-overview/daily`,
+          `${root}/dashboard/site-reports/daily`,
+          `${root}/dashboard/plant-on-site/plant-hours`,
         ].forEach((path) => paths.add(path))
       }
       for (const path of paths) {
         void fetch(path, {
           credentials: "same-origin",
-          cache: "force-cache",
+          cache: "no-cache",
           headers: { Accept: "text/html" },
         }).catch(() => {})
       }

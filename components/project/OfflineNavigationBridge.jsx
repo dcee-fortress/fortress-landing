@@ -52,8 +52,45 @@ export default function OfflineNavigationBridge() {
       window.location.assign(`${url.pathname}${url.search}${url.hash}`)
     }
 
+    const hardNavigate = (url) => {
+      const raw = typeof url === "string" ? url : url && typeof url.href === "string" ? url.href : ""
+      if (readOnline() || !raw) return false
+      let parsed
+      try {
+        parsed = new URL(raw, window.location.origin)
+      } catch {
+        return false
+      }
+      if (parsed.origin !== window.location.origin) return false
+      if (!isAppPath(parsed.pathname)) return false
+      const next = `${parsed.pathname}${parsed.search}`
+      if (next === `${window.location.pathname}${window.location.search}`) return false
+      window.location.assign(`${next}${parsed.hash}`)
+      return true
+    }
+
+    const { pushState, replaceState } = window.history
+    window.history.pushState = function patchedPushState(state, title, url) {
+      if (hardNavigate(url)) return
+      return pushState.call(window.history, state, title, url)
+    }
+    window.history.replaceState = function patchedReplaceState(state, title, url) {
+      if (hardNavigate(url)) return
+      return replaceState.call(window.history, state, title, url)
+    }
+
+    const onPop = () => {
+      if (!readOnline()) window.location.reload()
+    }
+
     document.addEventListener("click", onClick, true)
-    return () => document.removeEventListener("click", onClick, true)
+    window.addEventListener("popstate", onPop)
+    return () => {
+      document.removeEventListener("click", onClick, true)
+      window.removeEventListener("popstate", onPop)
+      window.history.pushState = pushState
+      window.history.replaceState = replaceState
+    }
   }, [])
 
   return null
