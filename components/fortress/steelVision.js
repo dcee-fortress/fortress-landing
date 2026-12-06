@@ -641,6 +641,8 @@ const emptyVisionBuckets = () => ({
 
 export const GEMINI_CONNECTION_MESSAGE = 'No connection to Fortress, check WiFi and upload again'
 const BIG_PDF_BYTES = 1_500_000
+/** A normal steel drawing is about 4 MB. Send the whole PDF up to 8 MB, not the first 4 pages. */
+const WHOLE_PDF_BYTES = 8 * 1024 * 1024
 
 /** A finished read that did not throw. The screen shows `warning` and stays open. */
 export const visionWarningSchedule = (warning) => ({
@@ -852,18 +854,62 @@ const postVisionExtract = async (visionInputs, { corrections = '', signal, bigPd
   }
 }
 
+const VISION_LIST_KEYS = [
+  'columns',
+  'rafters',
+  'purlins',
+  'girts',
+  'braces',
+  'plates',
+  'bolts',
+  'other',
+  'rebar',
+  'storeys',
+  'columns_rc',
+  'takeoff_trace',
+]
+
+/** Several drawings of one job become one take-off. Same members on a later sheet are kept. */
+const mergeVisionSchedules = (parts) => {
+  const good = parts.filter((part) => part && part.source !== 'warning')
+  if (!good.length) return parts.find((part) => part?.source === 'warning') || parts[0]
+  const merged = { ...good[0] }
+  for (const key of VISION_LIST_KEYS) merged[key] = []
+  const notes = []
+  for (const part of good) {
+    for (const key of VISION_LIST_KEYS) {
+      if (Array.isArray(part[key])) merged[key].push(...part[key])
+    }
+    if (part.notes) notes.push(part.notes)
+  }
+  merged.notes = notes.filter(Boolean).join(' ')
+  if (good.length > 1) {
+    merged.notes = `${merged.notes} Read ${good.length} drawings as one take-off.`.trim()
+  }
+  return merged
+}
+
 /** Calls Fortress backend — Gemini API key never leaves the server. Limit: 10 drawings / min. */
 export const extractSteelScheduleWithGemini = async (
   dataUrl,
-  { corrections = '', dataUrls, visionInputs, drawingFiles, signal } = {},
+  { corrections = '', dataUrls, visionInputs, drawingFiles, signal, onProgress } = {},
 ) => {
   throwIfAborted(signal)
-  const sourceInputs =
+  let sourceInputs =
     Array.isArray(visionInputs) && visionInputs.length
       ? visionInputs
       : (Array.isArray(dataUrls) && dataUrls.length ? dataUrls : [dataUrl])
           .filter(Boolean)
           .map((item) => ({ dataUrl: item }))
+  if (Array.isArray(drawingFiles) && drawingFiles.length > sourceInputs.length) {
+    sourceInputs = []
+    for (const file of drawingFiles.slice(0, 8)) {
+      const pdf = /pdf/i.test(file?.type || '') || /\.pdf$/i.test(file?.name || '')
+      sourceInputs.push({
+        dataUrl: pdf ? 'data:application/pdf;base64,' : await blobToDataUrl(file, file.type || 'image/jpeg'),
+      })
+    }
+  }
   if (!sourceInputs.length || sourceInputs.length > 8) {
     throw new Error('Upload between 1 and 8 drawing files at a time.')
   }
@@ -872,8 +918,7 @@ export const extractSteelScheduleWithGemini = async (
     return visionWarningSchedule(GEMINI_CONNECTION_MESSAGE)
   }
 
-  const inputs = []
-  let bigPdf = false
+  const groups = []
   for (let index = 0; index < sourceInputs.length; index += 1) {
     throwIfAborted(signal)
     const item = sourceInputs[index]
@@ -881,7 +926,7 @@ export const extractSteelScheduleWithGemini = async (
       if (!String(item.fileUri).startsWith('https://generativelanguage.googleapis.com/')) {
         throw new Error('Invalid uploaded drawing file.')
       }
-      inputs.push(item)
+      groups.push({ inputs: [item], bigPdf: true, note: '' })
       continue
     }
     const { mime, stub } = splitDataUrl(item.dataUrl)
@@ -892,7 +937,7 @@ export const extractSteelScheduleWithGemini = async (
           'This photo is too large for Fortress. Compress it to under 8 MB and upload again. The app is still open.',
         )
       }
-      inputs.push({ dataUrl: shrunk })
+      groups.push({ inputs: [{ dataUrl: shrunk }], bigPdf: false, note: '' })
       continue
     }
 
@@ -901,11 +946,14 @@ export const extractSteelScheduleWithGemini = async (
       : drawingFiles?.[index] || dataUrlToPdfFile(item.dataUrl, `drawing-${index + 1}.pdf`)
     const tooBig = drawingLimitWarning(file)
     if (tooBig) return visionWarningSchedule(tooBig)
-    if (file.size >= BIG_PDF_BYTES) bigPdf = true
-    // A modest PDF is sent as the file itself. Raster pages made column layouts time out
-    // and then fall through to on-device OCR, which cannot read a CAD schedule.
-    if (file.size > 0 && file.size <= 4_000_000) {
-      inputs.push({ dataUrl: await blobToDataUrl(file, 'application/pdf') })
+    const bigPdf = file.size >= BIG_PDF_BYTES
+    // Steel drawings are often about 4 MB. Send the whole file up to 8 MB.
+    if (file.size > 0 && file.size <= WHOLE_PDF_BYTES) {
+      groups.push({
+        inputs: [{ dataUrl: await blobToDataUrl(file, 'application/pdf') }],
+        bigPdf,
+        note: '',
+      })
       continue
     }
     const { pdfFirstPagesAsDataUrls } = await import('./pdfPageImages.js')
@@ -917,69 +965,116 @@ export const extractSteelScheduleWithGemini = async (
       signal,
     })
     if (!pageUrls.length) {
-      if (file.size > 0 && file.size <= 8_000_000) {
-        inputs.push({ dataUrl: await blobToDataUrl(file, 'application/pdf') })
+      if (file.size > 0 && file.size <= WHOLE_PDF_BYTES) {
+        groups.push({
+          inputs: [{ dataUrl: await blobToDataUrl(file, 'application/pdf') }],
+          bigPdf,
+          note: '',
+        })
         continue
       }
       return visionWarningSchedule(
         'This PDF could not be opened for reading. Try a smaller or clearer file. The app is still open.',
       )
     }
-    pageUrls.forEach((pageUrl) => inputs.push({ dataUrl: pageUrl }))
-    if (pageUrls.truncated) {
-      inputs.truncatedNote = `The first ${pageUrls.length} pages were read. Later pages in this PDF were not included.`
+    const pageInputs = pageUrls.map((pageUrl) => ({ dataUrl: pageUrl }))
+    const note = pageUrls.truncated
+      ? `The first ${pageUrls.length} pages were read. Later pages in this PDF were not included.`
+      : ''
+    groups.push({ inputs: pageInputs, bigPdf: true, note })
+  }
+
+  const readGroup = async (group) => {
+    let response
+    let payload
+    try {
+      ;({ response, payload } = await postVisionExtract(group.inputs, {
+        corrections,
+        signal,
+        bigPdf: group.bigPdf,
+      }))
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error
+      if (error?.code === 'GEMINI_TIMEOUT') throw error
+      const unreachable = new Error('Google unreachable')
+      unreachable.code = 'GOOGLE_UNREACHABLE'
+      unreachable.fallback = true
+      throw unreachable
     }
-  }
 
-  let response
-  let payload
-  try {
-    ;({ response, payload } = await postVisionExtract(inputs, { corrections, signal, bigPdf }))
-  } catch (error) {
-    if (error?.name === 'AbortError') throw error
-    if (error?.code === 'GEMINI_TIMEOUT') throw error
-    const unreachable = new Error('Google unreachable')
-    unreachable.code = 'GOOGLE_UNREACHABLE'
-    unreachable.fallback = true
-    throw unreachable
-  }
-
-  if (payload?.code === 'GEMINI_TIMEOUT') {
-    const timeout = new Error(payload?.error || 'Drawing read timed out')
-    timeout.code = 'GEMINI_TIMEOUT'
-    throw timeout
-  }
-  if (shouldFallbackToTesseract(null, payload) || payload?.error === 'Google unreachable') {
-    const unreachable = new Error(payload?.error || 'Google unreachable')
-    unreachable.code = payload?.code || (payload?.needsApiKey ? 'GEMINI_NOT_CONFIGURED' : 'GOOGLE_UNREACHABLE')
-    unreachable.fallback = true
-    unreachable.needsApiKey = Boolean(payload?.needsApiKey)
-    throw unreachable
-  }
-  if (!response.ok) {
-    if (isCapacityError(null, payload) || response.status === 413) {
+    if (payload?.code === 'GEMINI_TIMEOUT') {
+      const timeout = new Error(payload?.error || 'Drawing read timed out')
+      timeout.code = 'GEMINI_TIMEOUT'
+      throw timeout
+    }
+    if (shouldFallbackToTesseract(null, payload) || payload?.error === 'Fortress is unreachable' || payload?.error === 'Google unreachable') {
+      const unreachable = new Error(payload?.error || 'Google unreachable')
+      unreachable.code = payload?.code || (payload?.needsApiKey ? 'GEMINI_NOT_CONFIGURED' : 'GOOGLE_UNREACHABLE')
+      unreachable.fallback = true
+      unreachable.needsApiKey = Boolean(payload?.needsApiKey)
+      throw unreachable
+    }
+    if (!response.ok) {
+      if (isCapacityError(null, payload) || response.status === 413) {
+        return visionWarningSchedule(
+          payload?.error ||
+            'This drawing is larger than Fortress can read in one go. Use a smaller photo or fewer PDF pages. The app is still open.',
+        )
+      }
+      const err = new Error(payload?.error || 'Vision server failed')
+      if (shouldFallbackToTesseract(err, payload)) {
+        err.fallback = true
+        err.code = payload?.code || 'GOOGLE_UNREACHABLE'
+        err.needsApiKey = Boolean(payload?.needsApiKey)
+      }
+      throw err
+    }
+    if (!payload?.schedule) {
       return visionWarningSchedule(
-        payload?.error ||
-          'This drawing is larger than Fortress can read in one go. Use a smaller photo or fewer PDF pages. The app is still open.',
+        'Fortress did not return a take-off for this drawing. You can mark it as a gate or steel structure and continue. The app is still open.',
       )
     }
-    const err = new Error(payload?.error || 'Vision server failed')
-    if (shouldFallbackToTesseract(err, payload)) {
-      err.fallback = true
-      err.code = payload?.code || 'GOOGLE_UNREACHABLE'
-      err.needsApiKey = Boolean(payload?.needsApiKey)
+    if (group.note) {
+      payload.schedule.notes = `${payload.schedule.notes || ''} ${group.note}`.trim()
     }
-    throw err
+    return payload.schedule
   }
-  if (!payload?.schedule) {
+
+  const schedules = []
+  const misses = []
+  for (let index = 0; index < groups.length; index += 1) {
+    throwIfAborted(signal)
+    onProgress?.({ index, total: groups.length })
+    try {
+      const schedule = await readGroup(groups[index])
+      if (schedule?.source === 'warning') {
+        misses.push(schedule.warning)
+        continue
+      }
+      schedules.push(schedule)
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error
+      if (isGeminiConnectionFailure(error)) {
+        if (!schedules.length) throw error
+        misses.push(GEMINI_CONNECTION_MESSAGE)
+        break
+      }
+      throw error
+    }
+  }
+
+  if (!schedules.length) {
     return visionWarningSchedule(
-      'Fortress did not return a take-off for this drawing. You can mark it as a gate or steel structure and continue. The app is still open.',
+      misses[0] ||
+        'Fortress did not return a take-off for this drawing. You can mark it as a gate or steel structure and continue. The app is still open.',
     )
   }
-  if (inputs.truncatedNote) {
-    payload.schedule.notes = `${payload.schedule.notes || ''} ${inputs.truncatedNote}`.trim()
+  const merged = mergeVisionSchedules(schedules)
+  if (misses.length) {
+    merged.notes = `${merged.notes || ''} ${misses.join(' ')}`.trim()
+    merged.warning = misses.join(' ')
   }
-  return payload.schedule
+  return merged
 }
 
 /** Pull steel schedule rows from OCR / table text (Tesseract). */
@@ -1265,7 +1360,7 @@ export const extractSteelScheduleWithTesseract = async (
 
 export const extractSteelSchedule = async (
   dataUrl,
-  { provider = 'tesseract', corrections = '', drawingFiles, fingerprint, signal } = {},
+  { provider = 'tesseract', corrections = '', drawingFiles, fingerprint, signal, onProgress } = {},
 ) => {
   const mode = provider === 'openai' ? 'gemini' : provider || 'tesseract'
   const limit = drawingLimitWarning(drawingFiles?.[0])
@@ -1277,7 +1372,7 @@ export const extractSteelSchedule = async (
       return await extractSteelScheduleWithTesseract(dataUrl, { drawingFiles, fingerprint, signal })
     }
     try {
-      return await extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal })
+      return await extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal, onProgress })
     } catch (error) {
       if (error?.name === 'AbortError') throw error
       if (isCapacityError(error)) return visionWarningSchedule(friendlyReadError(error))

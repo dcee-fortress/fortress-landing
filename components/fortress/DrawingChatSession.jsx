@@ -79,7 +79,9 @@ export default function DrawingChatSession({
 }) {
   const fileRef = useRef(null)
   const lastDrawingFileRef = useRef(null)
+  const drawingFilesRef = useRef([])
   const extractAbortRef = useRef(null)
+  const [readLabel, setReadLabel] = useState('Trying Fortress...')
   const [showGeminiHelp, setShowGeminiHelp] = useState(false)
   const [session, setSession] = useState(() => {
     const base = createEmptyDrawingSession()
@@ -244,10 +246,17 @@ export default function DrawingChatSession({
 
   const runExtract = async (
     dataUrl,
-    { corrections = '', drawingName = '', fingerprint = '', drawingFile = null, signal } = {},
+    { corrections = '', drawingName = '', fingerprint = '', drawingFile = null, drawingFiles = null, signal } = {},
   ) => {
     // Gemini whenever this device is online. Tesseract runs only offline, or after Gemini fails.
     const preferLocal = !online || !readOnline()
+    const files = drawingFiles?.length
+      ? drawingFiles
+      : drawingFile
+        ? [drawingFile]
+        : drawingFilesRef.current
+    if (files?.length) drawingFilesRef.current = files
+    setReadLabel(files?.length > 1 ? `Trying Fortress... (1 of ${files.length})` : 'Trying Fortress...')
     patchSession({ busy: true, error: '' })
     pushMessages(
       makeMsg(
@@ -261,9 +270,12 @@ export default function DrawingChatSession({
       const extracted = await extractSteelSchedule(dataUrl, {
         provider: preferLocal ? 'tesseract' : 'gemini',
         corrections,
-        drawingFiles: drawingFile ? [drawingFile] : undefined,
+        drawingFiles: files?.length ? files : undefined,
         fingerprint,
         signal,
+        onProgress: ({ index, total }) => {
+          setReadLabel(total > 1 ? `Trying Fortress... (${index + 1} of ${total})` : 'Trying Fortress...')
+        },
       })
       if (signal?.aborted) return null
       if (extracted?.source === 'warning') {
@@ -315,8 +327,10 @@ export default function DrawingChatSession({
   }
 
   const onFileChange = async (event) => {
-    const file = event.target.files?.[0]
-    if (!file) return
+    const picked = [...(event.target.files || [])]
+    if (!picked.length) return
+    const files = picked.slice(0, 8)
+    const file = files[0]
     if (!canUploadDrawing || onGuardUpload?.() === false) {
       event.target.value = ''
       onRequireSubscription?.()
@@ -343,16 +357,25 @@ export default function DrawingChatSession({
     const controller = new AbortController()
     extractAbortRef.current = controller
     patchSession({ busy: true, error: '' })
-    pushMessages(makeMsg('user', `Uploaded ${file.name}`))
+    drawingFilesRef.current = files
+    lastDrawingFileRef.current = file
+    pushMessages(
+      makeMsg(
+        'user',
+        files.length > 1 ? `Uploaded ${files.length} drawings: ${files.map((item) => item.name).join(', ')}` : `Uploaded ${file.name}`,
+      ),
+    )
+    if (picked.length > 8) {
+      pushMessages(makeMsg('assistant', 'Fortress reads 8 drawings at a time. The first 8 were taken.'))
+    }
     try {
-      const limit = drawingLimitWarning(file)
+      const limit = files.map((item) => drawingLimitWarning(item)).find(Boolean)
       if (limit) {
         pushMessages(makeMsg('assistant', limit))
         patchSession({ busy: false })
         return
       }
       const kind = file.type.includes('pdf') || /\.pdf$/i.test(file.name) ? 'pdf' : 'image'
-      lastDrawingFileRef.current = file
       // One buffer read → fingerprint + preview. Avoids double FileReader on large plans.
       const buffer = await readFileAsArrayBuffer(file)
       if (controller.signal.aborted) return
@@ -377,7 +400,7 @@ export default function DrawingChatSession({
         onUpdateProject?.({
           drawing: dataUrl,
           drawingPreviewUrl: previewUrl,
-          drawingName: file.name,
+          drawingName: files.length > 1 ? files.map((item) => item.name).join(', ') : file.name,
           drawingFingerprint: fingerprint,
           drawingKind: kind,
           quotePdfHtml: '',
@@ -388,7 +411,7 @@ export default function DrawingChatSession({
         onUpdateProject?.({
           drawing: dataUrl,
           drawingPreviewUrl: '',
-          drawingName: file.name,
+          drawingName: files.length > 1 ? files.map((item) => item.name).join(', ') : file.name,
           drawingFingerprint: fingerprint,
           drawingKind: kind,
           quotePdfHtml: '',
@@ -396,10 +419,10 @@ export default function DrawingChatSession({
       }
 
       await yieldToUi()
-      const nextProject = await runExtract(kind === 'pdf' ? dataUrl : dataUrl, {
-        drawingName: file.name,
+      const nextProject = await runExtract(dataUrl, {
+        drawingName: files.length > 1 ? files.map((item) => item.name).join(', ') : file.name,
         fingerprint,
-        drawingFile: kind === 'pdf' ? file : null,
+        drawingFiles: files,
         signal: controller.signal,
       })
       if (!nextProject || controller.signal.aborted) return
@@ -641,7 +664,7 @@ export default function DrawingChatSession({
       corrections: text,
       drawingName: project.drawingName,
       fingerprint: project.drawingFingerprint,
-      drawingFile,
+      drawingFiles: drawingFilesRef.current.length ? drawingFilesRef.current : drawingFile ? [drawingFile] : undefined,
       signal: controller.signal,
     })
     if (extractAbortRef.current === controller) extractAbortRef.current = null
@@ -906,12 +929,13 @@ export default function DrawingChatSession({
                   ref={fileRef}
                   type="file"
                   accept="image/*,application/pdf"
+                  multiple
                   onChange={onFileChange}
                   disabled={session.busy}
                 />
               </label>
               <p className="fab-note">
-                Hand-drawn plans on paper or whiteboard photos work too — the vision reader will take off what it can see.
+                Choose one PDF or up to 8. Steel drawings around 4 MB are read in full. Hand-drawn plans work too.
               </p>
             </>
           ) : (
@@ -931,7 +955,7 @@ export default function DrawingChatSession({
       <DrawingExplainPane
         messages={session.messages}
         busy={session.busy}
-        busyLabel={online && readOnline() ? 'Trying Fortress...' : 'Reading the drawing…'}
+        busyLabel={online && readOnline() ? readLabel : 'Reading the drawing…'}
       >
         {showLengthsTable ? (
           <EditableMaterialTable

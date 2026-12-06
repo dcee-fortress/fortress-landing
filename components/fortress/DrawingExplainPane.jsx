@@ -27,7 +27,7 @@ export default function DrawingExplainPane({
       {busy ? (
         <article className="drawing-msg drawing-msg-assistant drawing-msg-busy">
           <header>Fortress</header>
-          <p className={busyLabel === 'Trying Fortress...' ? 'gemini-trying' : undefined}>{busyLabel}</p>
+          <p className={String(busyLabel).startsWith('Trying Fortress') ? 'gemini-trying' : undefined}>{busyLabel}</p>
         </article>
       ) : null}
       <div ref={endRef} />
