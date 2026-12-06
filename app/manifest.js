@@ -20,25 +20,16 @@ export default async function manifest() {
     background_color: "#f4f4f5",
     theme_color: "#18181b",
     categories: ["business", "productivity"],
-    icons: [
-      {
-        src: "/icons/rodcroft-192.png",
-        sizes: "192x192",
-        type: "image/png",
-        purpose: "any",
-      },
-      {
-        src: "/icons/rodcroft-512.png",
-        sizes: "512x512",
-        type: "image/png",
-        purpose: "any",
-      },
-      {
-        src: "/icons/rodcroft-512.png",
-        sizes: "512x512",
-        type: "image/png",
-        purpose: "maskable",
-      },
-    ],
+    icons: rodcroft
+      ? [
+          { src: "/icons/rodcroft-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: "/icons/rodcroft-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: "/icons/rodcroft-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+        ]
+      : [
+          { src: "/icons/fortress-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: "/icons/fortress-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: "/icons/fortress-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+        ],
   }
 }

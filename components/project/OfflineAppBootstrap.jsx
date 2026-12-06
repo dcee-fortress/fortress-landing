@@ -10,6 +10,7 @@ import {
   setGroveItem,
 } from "@/lib/groveClientStore"
 import { SYNC_STATUS_EVENT } from "@/lib/syncStatus"
+import { isRodcroftHost } from "@/lib/hostApps"
 import {
   getOfflinePendingCount,
   hasOfflineQueue,
@@ -188,6 +189,7 @@ export default function OfflineAppBootstrap() {
   }, [])
 
   useEffect(() => {
+    if (!isRodcroftHost(window.location.hostname)) return undefined
     if (isCapacitorNative()) return undefined
     if (window.matchMedia("(display-mode: standalone)").matches) return undefined
     if (window.navigator.standalone) return undefined

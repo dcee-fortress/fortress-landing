@@ -45,13 +45,21 @@ export async function generateMetadata() {
   formatDetection: {
     telephone: false,
   },
-  icons: {
-    icon: [
-      { url: '/favicon.svg', type: 'image/svg+xml' },
-      { url: '/icons/rodcroft-192.png', sizes: '192x192', type: 'image/png' },
-      { url: '/icons/rodcroft-512.png', sizes: '512x512', type: 'image/png' },
-    ],
-    apple: [{ url: '/icons/rodcroft-192.png', sizes: '192x192', type: 'image/png' }],
-  },
+  icons: rodcroft
+    ? {
+        icon: [
+          { url: '/icons/rodcroft-192.png', sizes: '192x192', type: 'image/png' },
+          { url: '/icons/rodcroft-512.png', sizes: '512x512', type: 'image/png' },
+        ],
+        apple: [{ url: '/icons/rodcroft-192.png', sizes: '192x192', type: 'image/png' }],
+      }
+    : {
+        icon: [
+          { url: '/favicon.svg', type: 'image/svg+xml' },
+          { url: '/icons/fortress-192.png', sizes: '192x192', type: 'image/png' },
+          { url: '/icons/fortress-512.png', sizes: '512x512', type: 'image/png' },
+        ],
+        apple: [{ url: '/icons/fortress-192.png', sizes: '192x192', type: 'image/png' }],
+      },
   }
 }
