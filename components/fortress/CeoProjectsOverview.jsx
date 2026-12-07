@@ -133,19 +133,11 @@ export default function CeoProjectsOverview({
     }
     return (
       <div className="ceo-overview-panel">
-        <CommandBar
-          sites={sites}
-          targetSite={targetSite}
-          onSelectSite={onSelectSite}
-          onViewWebsite={onViewWebsite}
-        />
         <div className="ceo-overview-header-card">
           <div>
             <p className="rc-eyebrow">Recent projects</p>
             <h4>{targetSite.name}</h4>
-            <p className="shop-copy">
-              Open a saved project here. View My Website shows {subdomainLabelFor(targetSite)} the way the workshop uses it.
-            </p>
+            <p className="shop-copy">Open a saved quotation from this account.</p>
           </div>
         </div>
         <div className="pb-panel">
@@ -166,7 +158,7 @@ export default function CeoProjectsOverview({
               ))}
             </div>
           ) : (
-            <p className="empty-note">No projects yet. Use View My Website to create the first one.</p>
+            <p className="empty-note">No projects yet.</p>
           )}
         </div>
       </div>

@@ -6489,6 +6489,10 @@ function App() {
   })
   const ceoActiveSite =
     privateSystems.find((site) => site.id === ceoAppId) || rodcroftCeoSite || dashSite || currentProfile
+  const fabSectionSite =
+    privateSystems.find((site) => site.systemType === 'fabrication' && site.id === currentProfile?.id) ||
+    privateSystems.find((site) => site.systemType === 'fabrication') ||
+    ((dashSite || currentProfile)?.systemType === 'fabrication' ? dashSite || currentProfile : null)
   const ceoPreviewSlug = cleanSlug(
     String(ceoActiveSite?.slug || ceoActiveSite?.catalogId || '').replace(/^site-/, ''),
   )
@@ -8419,7 +8423,33 @@ function App() {
 
               {profileTab === 'dash' && (
                 <div className="profile-tab-panel">
-                  {ceoActiveSite && siteTrialEnded(ceoActiveSite) ? (
+                  {fabSectionSite ? (
+                    <FabricationCalculator
+                      accountId={fabricationAccountId()}
+                      site={fabSectionSite}
+                      draft={drawingDraft}
+                      onChange={setDrawingDraft}
+                      onSave={fabSectionSite.id ? () => saveDrawing(fabSectionSite) : undefined}
+                      onRenew={openFabPay}
+                      onBack={() => setProfileTab('gallery')}
+                      backLabel="Gallery"
+                      pricing={fabPricing}
+                      routePanel="home"
+                      initialProject={fabLaunchProject}
+                      onNavigate={() => {}}
+                      {...historyNavProps}
+                      onSavePricing={(next) => {
+                        const merged = { ...emptyFabPricing(), ...next }
+                        delete merged.visionApiKey
+                        setFabPricing(merged)
+                        try {
+                          storage.setItem(PRICING_KEY, JSON.stringify(merged))
+                        } catch {
+                          /* ignore */
+                        }
+                      }}
+                    />
+                  ) : ceoActiveSite && siteTrialEnded(ceoActiveSite) ? (
                     <PausedTrial
                       site={ceoActiveSite}
                       onSubscribe={() => subscribeToReactivate(ceoActiveSite)}
