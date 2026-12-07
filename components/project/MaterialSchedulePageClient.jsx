@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef } from "react"
+import { useEffect, useRef } from "react"
 import { notFound } from "next/navigation"
 import PageLoadingShell from "@/components/project/PageLoadingShell"
 import RestrictedAreaGate from "@/components/project/RestrictedAreaGate"
@@ -12,10 +12,8 @@ import { ensureDailyFilesThroughToday } from "@/lib/dailyFileSync"
 import { ensureHourlyDashboardsForDay, getSlotsForDay as readSlotsForDay } from "@/lib/projectData"
 import { isValidMaterialScheduleType } from "@/lib/materialSchedule"
 
-function resolveScheduleSlot(projectId, dayId, slotId, scheduleType, getSlotsForDay) {
+function findScheduleSlot(projectId, dayId, slotId, scheduleType, getSlotsForDay) {
   if (!isValidMaterialScheduleType(scheduleType)) return null
-  ensureDailyFilesThroughToday(projectId)
-  ensureHourlyDashboardsForDay(projectId, dayId)
   const fromProvider = getSlotsForDay?.(dayId)?.find((item) => item.id === slotId)
   if (fromProvider) return fromProvider
   return readSlotsForDay(projectId, dayId).find((item) => item.id === slotId) ?? null
@@ -34,11 +32,18 @@ export default function MaterialSchedulePageClient({
   const lastViewRef = useRef(null)
   const { isReady, project } = useHydratedProjectRoute(projectId, () => {
     void version
-    return resolveScheduleSlot(projectId, dayId, slotId, scheduleType, getSlotsForDay)
+    return findScheduleSlot(projectId, dayId, slotId, scheduleType, getSlotsForDay)
   })
 
+  useEffect(() => {
+    // Reads must stay pure. Creating missing days during render re-saved the
+    // schedule, refreshed the page, and crashed with "Maximum call stack size exceeded".
+    ensureDailyFilesThroughToday(projectId)
+    ensureHourlyDashboardsForDay(projectId, dayId)
+  }, [projectId, dayId])
+
   const slot = isReady
-    ? resolveScheduleSlot(projectId, dayId, slotId, scheduleType, getSlotsForDay)
+    ? findScheduleSlot(projectId, dayId, slotId, scheduleType, getSlotsForDay)
     : null
 
   if (project && slot) {

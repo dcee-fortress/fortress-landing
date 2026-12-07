@@ -18,6 +18,7 @@ import {
   getMaterialScheduleColumns,
   usesSimplifiedValuationEntry,
   createMaterialRow,
+  deleteValuationEntryRow,
   formatMaterialScheduleDisplayValue,
   formatMaterialScheduleResolvedValue,
   getHourlyDashboardHref,
@@ -152,7 +153,9 @@ function MaterialScheduleEditor({
   const [hoverCard, setHoverCard] = useState(null)
   const [ratesReady, setRatesReady] = useState(false)
   const closeHoverCard = useCallback(() => setHoverCard(null), [])
-  const { canUndo, trackBeforeChange, endEditSession, undo, clear: clearUndo } = useEntryUndo()
+  const { canUndo, trackBeforeChange, endEditSession, undo } = useEntryUndo({
+    storageKey: `${projectId}::${dayId}::${slotId}::${scheduleType}`,
+  })
   rowsRef.current = rows
 
   const savedHistoryRows = useMemo(() => {
@@ -218,14 +221,13 @@ function MaterialScheduleEditor({
     setSelectedCell(null)
     setFormulaBarMenuOpen(false)
     setFormulaBarDismissed(false)
-    clearUndo()
 
     harvestMaterialFormulasFromRows(
       projectId,
       [...getMaterialScheduleHistoryRows(projectId), ...loaded],
       MATERIAL_SCHEDULE_COLUMNS
     )
-  }, [projectId, dayId, slotId, scheduleType, clearUndo])
+  }, [projectId, dayId, slotId, scheduleType])
 
   useEffect(() => {
     if (hasEditedRef.current) return
@@ -453,13 +455,7 @@ function MaterialScheduleEditor({
     setSavedMessage("")
     trackBeforeChange(rowsRef.current)
     setRows((current) => {
-      const target = current.find((row) => row.id === rowId)
-      const groupId = target?.resourceGroupId
-      const next = current.filter((row) => {
-        if (row.id === rowId) return false
-        if (groupId && row.resourceGroupId === groupId) return false
-        return true
-      })
+      const next = deleteValuationEntryRow(current, rowId)
       rowsRef.current = next
       return next
     })
@@ -662,7 +658,7 @@ function MaterialScheduleEditor({
       </div>
 
       <section className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-6 py-4">
+        <div className="sticky top-[var(--app-header-height)] z-30 flex flex-wrap items-start justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-6 py-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-900">{schedule.label} Valuations entry</h2>
             <p className="mt-1 text-sm text-zinc-500">
@@ -989,16 +985,19 @@ function MaterialScheduleEditor({
                       )
                     })}
                     <td className="px-3 py-3 text-right">
-                      {row.isGroupTotal ? null : (
                       <button
                         type="button"
-                        onClick={() => deleteRow(row.id)}
-                        className="rounded-md p-1.5 text-zinc-400 transition hover:bg-red-50 hover:text-red-600"
-                        aria-label="Delete row"
+                        onClick={(event) => {
+                          event.preventDefault()
+                          event.stopPropagation()
+                          deleteRow(row.id)
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                        aria-label={row.isGroupTotal ? "Delete this activity" : "Delete this row"}
                       >
-                        <Icon name="trash-2" size={16} />
+                        <Icon name="trash-2" size={14} />
+                        Delete
                       </button>
-                      )}
                     </td>
                   </tr>
                   )

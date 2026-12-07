@@ -207,11 +207,15 @@ export default function QsOverviewDashboardView({
             {projectName}
           </h1>
           <p className="max-w-3xl text-sm text-zinc-500">
-            Bill rate and allowable rate come from Rate build-up. Bill cost = production × bill rate.
-            Actual cost is the Total cost on the valuations entry. Actual rate = actual cost ÷
-            production. Production 0 and cost 0 shows 0. Production 0 and cost above 0 shows N/A in red. Margin = bill cost − actual cost. Margin % =
-            (bill cost − actual cost) / bill cost × 100. Margin and margin % at 15% and below are
-            shown in red. Above 15% is green.
+            {period === "project-to-date"
+              ? "Production, bill cost, allowable cost, and actual cost are added up from each day, from the project start. Actual cost is the project-to-date valuations total. "
+              : period === "daily"
+                ? "Production, bill cost, allowable cost, and actual cost are this day's valuations entry. Bill cost = this day's production × bill rate. "
+                : "Production, bill cost, allowable cost, and actual cost are the days in this period added together. "}
+            Actual rate = actual cost ÷ production. Production 0 and cost 0 shows 0. Production 0
+            and cost above 0 shows N/A in red. Margin = bill cost − actual cost. Margin % = (bill
+            cost − actual cost) / bill cost × 100. Margin and margin % at 15% and below are shown
+            in red. Above 15% is green.
           </p>
         </div>
         <ExportPdfButton
@@ -230,8 +234,10 @@ export default function QsOverviewDashboardView({
             </h2>
             <p className="text-sm text-zinc-500">
               {period === "daily"
-                ? "Activity descriptions with production, rates, costs, and margin for this day."
-                : "Each activity done in this period, with its production and costs added up. Bill cost is that production × the bill rate. Actual rate is actual cost ÷ production. Production 0 and cost 0 shows 0. Production 0 and cost above 0 shows N/A in red. Margin % is (bill cost − actual cost) / bill cost × 100. Margin and margin % at 15% and below are red. Above 15% is green."}
+                ? "This day's production, bill cost, allowable cost, and actual cost from the daily valuations entry."
+                : period === "project-to-date"
+                  ? "Cumulative production, bill cost, and allowable cost from the project start. Actual cost is the project-to-date valuations entry."
+                  : "Each activity in this period, with that period's daily production, bill cost, allowable cost, and actual cost added up."}
             </p>
           </div>
         </div>
@@ -295,6 +301,9 @@ export default function QsOverviewDashboardView({
                       {formatQsOverviewCell("production", totals.production)}
                     </td>
                     <td className="border border-zinc-200 px-3 py-3" />
+                    <td className="border border-zinc-200 px-3 py-3 text-right tabular-nums">
+                      {formatQsOverviewCell("allowableCost", totals.allowableCost)}
+                    </td>
                     <td className="border border-zinc-200 px-3 py-3" />
                     <td className="border border-zinc-200 px-3 py-3 text-right tabular-nums">
                       {formatQsOverviewCell("billCost", totals.billCost)}

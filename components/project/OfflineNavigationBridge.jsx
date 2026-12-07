@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
-import { readOnline } from "@/components/fortress/offline"
+import { readOnline, shouldUseSavedPages } from "@/components/fortress/offline"
 import { hydrateGroveStoreFromSession } from "@/lib/groveClientStore"
 
 function isAppPath(pathname) {
@@ -27,8 +27,8 @@ export default function OfflineNavigationBridge() {
       if (event.defaultPrevented) return
       if (event.button !== 0) return
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-      // Soft nav keeps the shell interactive; hard-assign only when truly offline.
-      if (readOnline()) return
+      // Soft nav keeps the shell interactive. A dead connection opens the saved page.
+      if (!shouldUseSavedPages()) return
 
       const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null
       if (!anchor) return
@@ -54,7 +54,7 @@ export default function OfflineNavigationBridge() {
 
     const hardNavigate = (url) => {
       const raw = typeof url === "string" ? url : url && typeof url.href === "string" ? url.href : ""
-      if (readOnline() || !raw) return false
+      if (!shouldUseSavedPages() || !raw) return false
       let parsed
       try {
         parsed = new URL(raw, window.location.origin)

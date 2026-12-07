@@ -2,7 +2,12 @@
 
 import { useEffect, useState } from "react"
 import { initCapacitorShell, isCapacitorNative } from "@/lib/capacitorApp"
-import { applyPendingUpdateWhenOnline, readOnline } from "@/components/fortress/offline"
+import {
+  applyPendingUpdateWhenOnline,
+  markNetworkUnusable,
+  markNetworkUsable,
+  readOnline,
+} from "@/components/fortress/offline"
 import {
   hydrateGroveStoreFromIndexedDb,
   hydrateGroveStoreFromSession,
@@ -54,17 +59,37 @@ export default function OfflineAppBootstrap() {
     const onVisible = () => {
       if (document.visibilityState === "visible") syncIfOnline()
     }
+    const onOnline = () => {
+      markNetworkUsable()
+      syncIfOnline()
+    }
+    const onOffline = () => {
+      markNetworkUnusable()
+      refresh()
+    }
+    const onSwMessage = (event) => {
+      const data = event?.data
+      if (!data || data.type !== "rodcroft-open-cached-page") return
+      markNetworkUnusable()
+      const path = String(data.path || "")
+      if (!path.startsWith("/")) return
+      const here = `${window.location.pathname}${window.location.search}`
+      if (path === here) return
+      window.location.assign(path)
+    }
     refresh()
     rememberPath()
     syncIfOnline()
-    window.addEventListener("online", syncIfOnline)
-    window.addEventListener("offline", refresh)
+    window.addEventListener("online", onOnline)
+    window.addEventListener("offline", onOffline)
+    navigator.serviceWorker?.addEventListener("message", onSwMessage)
     window.addEventListener("grove-offline-sync", refresh)
     window.addEventListener("popstate", rememberPath)
     document.addEventListener("visibilitychange", onVisible)
     return () => {
-      window.removeEventListener("online", syncIfOnline)
-      window.removeEventListener("offline", refresh)
+      window.removeEventListener("online", onOnline)
+      window.removeEventListener("offline", onOffline)
+      navigator.serviceWorker?.removeEventListener("message", onSwMessage)
       window.removeEventListener("grove-offline-sync", refresh)
       window.removeEventListener("popstate", rememberPath)
       document.removeEventListener("visibilitychange", onVisible)

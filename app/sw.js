@@ -416,6 +416,28 @@ function isRouterPrefetch(request) {
   )
 }
 
+/** Soft navigation failed. Ask the open window to load the saved HTML for that screen. */
+async function openCachedDocumentFromClient(request) {
+  let path = ""
+  try {
+    const url = documentUrlFromRequest(request)
+    path = `${url.pathname}${url.search}`
+  } catch {
+    return
+  }
+  if (!path.startsWith("/project/") && path !== "/" && !path.startsWith("/~offline")) return
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true })
+  await Promise.all(
+    windows.map((client) => {
+      try {
+        return client.postMessage({ type: "rodcroft-open-cached-page", path })
+      } catch {
+        return null
+      }
+    })
+  )
+}
+
 async function handleRscRequest({ request, event }) {
   const offline = isDeviceOffline()
   const cache = await caches.open(RSC_CACHE)
@@ -461,11 +483,9 @@ async function handleRscRequest({ request, event }) {
     if (isRouterPrefetch(request)) {
       return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
     }
-    return new Response("", {
-      status: 503,
-      statusText: "Offline",
-      headers: { "Cache-Control": "no-store" },
-    })
+    // The saved HTML is what opens the screen. An empty RSC body blanks Next.
+    event?.waitUntil?.(openCachedDocumentFromClient(request))
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
   }
 
   try {
@@ -482,8 +502,10 @@ async function handleRscRequest({ request, event }) {
       }
       return response
     } catch {
-      // Online: do not hand Next an empty body — keep the request pending via opaque retry.
-      return fetch(request)
+      if (!isRouterPrefetch(request)) {
+        event?.waitUntil?.(openCachedDocumentFromClient(request))
+      }
+      return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
     }
   }
 }

@@ -7,6 +7,20 @@ export const readOnline = () => {
   return navigator.onLine
 }
 
+/** A fetch failed even though the phone still says it is "online". */
+let networkUnusable = false
+
+export const markNetworkUnusable = () => {
+  networkUnusable = true
+}
+
+export const markNetworkUsable = () => {
+  networkUnusable = false
+}
+
+/** Open the saved screen when there is no working connection. */
+export const shouldUseSavedPages = () => !readOnline() || networkUnusable
+
 /** True on 2G/3G / save-data — prefer local-first paths and short network budgets. */
 export const connectionIsSlow = () => {
   if (typeof navigator === 'undefined') return false
