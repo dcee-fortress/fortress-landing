@@ -68,7 +68,7 @@ export default function ActivityDescriptionInput({
     const el = textareaRef.current
     if (!el) return
     el.style.height = "auto"
-    const nextHeight = Math.max(el.scrollHeight, 48)
+    const nextHeight = Math.max(el.scrollHeight, 48) + 2
     el.style.height = `${nextHeight}px`
   }
 

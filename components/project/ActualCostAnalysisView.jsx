@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
+import ActivityBillSearch, { scrollToActivityRow } from "@/components/project/ActivityBillSearch"
 import EntryUndoButton from "@/components/project/EntryUndoButton"
 import ExportPdfButton from "@/components/project/ExportPdfButton"
 import Icon from "@/components/icon/icon"
@@ -17,6 +18,7 @@ import {
   isPlantSubRow,
   listBoqAnalysisItems,
   mergeActualCostAnalysisWithBoq,
+  preserveEnteredBuildUpCells,
   parentHasPlantRows,
   PLANT_COST_COLUMN_KEYS,
   RATE_BUILD_UP_COLUMNS,
@@ -108,6 +110,8 @@ function groupCostRows(rows, parentId) {
 
 function shouldShowColumn(row, columnKey, rows) {
   if (columnKey === "activityDescription") return true
+  // Every activity keeps its bill number, including after plant rows are added.
+  if (columnKey === "billNo") return !isPlantSubRow(row) && !isGrandTotalRow(row)
 
   if (isGrandTotalRow(row)) {
     return (
@@ -145,6 +149,8 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const [tableEpoch, setTableEpoch] = useState(0)
   const [savedMessage, setSavedMessage] = useState("")
   const [saving, setSaving] = useState(false)
+  const [activeRowId, setActiveRowId] = useState("")
+  const tableScrollRef = useRef(null)
   const { canUndo, trackBeforeChange, endEditSession, undo, clear: clearUndo } = useEntryUndo()
   const exitHref = getRateAnalysisHubHref(projectId)
   const persistTimerRef = useRef(0)
@@ -247,7 +253,10 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       }
       // Prefer in-memory rows when BOQ changes so typed cells are not wiped mid-edit.
       const current = fromBoq && rowsRef.current.length > 0 ? rowsRef.current : stored
-      const merged = mergeActualCostAnalysisWithBoq(projectId, current)
+      const merged = preserveEnteredBuildUpCells(
+        current,
+        mergeActualCostAnalysisWithBoq(projectId, current)
+      )
       setRows(merged)
       // Only rewrite storage when merge is at least as rich — never shrink filled cells on open.
       if (rateBuildUpRowsFillScore(merged) >= rateBuildUpRowsFillScore(stored)) {
@@ -297,6 +306,50 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [contextMenu, trackBeforeChange, endEditSession, persistRows])
+
+  const searchableActivities = useMemo(
+    () =>
+      rows
+        .map((row, index) => ({ row, index }))
+        .filter(({ row }) => !isPlantSubRow(row) && !isGrandTotalRow(row))
+        .map(({ row, index }) => ({
+          id: row.id,
+          index,
+          billNo: String(row.billNo ?? "").trim(),
+          description: String(row.activityDescription ?? "").trim(),
+        }))
+        .filter((item) => item.description),
+    [rows]
+  )
+
+  const openSearchedActivity = useCallback((item) => {
+    if (!item?.id) return
+    setActiveRowId(item.id)
+    window.setTimeout(() => {
+      scrollToActivityRow(tableScrollRef.current, "data-row-id", item.id)
+    }, 40)
+  }, [])
+
+  const syncBillNumber = (rowIndex, value) => {
+    const row = rowsRef.current[rowIndex]
+    if (!row || isPlantSubRow(row) || isGrandTotalRow(row)) return
+    const billNo = String(value ?? "").trim()
+    const boqs = getProjectBoqs(projectId)
+    const boq = (row.boqId && boqs.find((item) => item.id === row.boqId)) || boqs[0]
+    if (!boq) return
+    let changed = false
+    const items = (boq.items ?? []).map((item) => {
+      const sameId = row.boqItemId && item.id === row.boqItemId
+      const sameDescription =
+        !row.boqItemId &&
+        normalizeBoqDescription(item.itemName) === normalizeBoqDescription(row.activityDescription)
+      if (!sameId && !sameDescription) return item
+      if (String(item.itemNo ?? "").trim() === billNo) return item
+      changed = true
+      return { ...item, itemNo: billNo }
+    })
+    if (changed) updateProjectBoqItems(projectId, boq.id, items)
+  }
 
   const resolvedRows = useMemo(() => {
     return rows.map((row) => {
@@ -705,10 +758,25 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     }
 
     if (column.key === "billNo") {
+      if (grand || plantSub) {
+        return <span className="block px-2 py-1.5 text-sm text-zinc-300">—</span>
+      }
       return (
-        <span className="block px-2 py-1.5 text-sm tabular-nums text-zinc-900">
-          {!grand && !plantSub ? String(row.billNo ?? "").trim() || "—" : "—"}
-        </span>
+        <textarea
+          rows={1}
+          wrap="soft"
+          value={String(row.billNo ?? "")}
+          ref={(element) => {
+            if (!element) return
+            element.style.height = "auto"
+            element.style.height = `${Math.max(element.scrollHeight, 44) + 2}px`
+          }}
+          onChange={(event) => updateRow(rowIndex, "billNo", event.target.value, "", false)}
+          onBlur={(event) => syncBillNumber(rowIndex, event.target.value)}
+          placeholder="Bill no."
+          aria-label="Bill number"
+          className="box-border block w-full min-h-[2.75rem] resize-none overflow-hidden whitespace-pre-wrap break-words rounded border border-zinc-200 bg-white px-2 py-1.5 text-sm font-medium leading-snug text-zinc-900 outline-none [overflow-wrap:anywhere] ring-emerald-600/20 focus:border-emerald-400 focus:ring-2"
+        />
       )
     }
 
@@ -885,7 +953,20 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
           ) : null}
         </header>
 
-        <div className="min-h-0 flex-1 overflow-auto overscroll-contain px-3 py-3 sm:px-5 sm:py-4">
+        {rows.length > 0 ? (
+          <div className="shrink-0 border-b border-zinc-200 bg-white px-4 py-3 sm:px-5">
+            <ActivityBillSearch
+              inputId="rate-build-up-search"
+              activities={searchableActivities}
+              onSelect={openSearchedActivity}
+            />
+          </div>
+        ) : null}
+
+        <div
+          ref={tableScrollRef}
+          className="min-h-0 flex-1 overflow-auto overscroll-contain px-3 py-3 sm:px-5 sm:py-4"
+        >
           {rows.length === 0 ? (
             <div className="rounded-xl border border-dashed border-zinc-300 bg-zinc-50 px-6 py-12 text-center">
               <p className="text-sm font-medium text-zinc-700">No BOQ uploaded yet</p>
@@ -930,7 +1011,9 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
                         })
                       }}
                       className={`border-b border-zinc-200 align-top ${
-                        grand
+                        row.id === activeRowId
+                          ? "bg-emerald-50 ring-2 ring-inset ring-emerald-500"
+                          : grand
                           ? "bg-amber-50/70"
                           : plantSub
                             ? "bg-zinc-50/80"
@@ -940,12 +1023,14 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
                       {RATE_BUILD_UP_COLUMNS.map((column) => (
                         <td
                           key={column.key}
-                          className={`px-3 py-3 ${
+                          className={`px-3 py-3 align-top whitespace-normal break-words [overflow-wrap:anywhere] ${
                             column.key === "activityDescription"
-                              ? "min-w-[20rem] w-[28rem] max-w-[36rem] align-top"
-                              : column.key === "plantName"
-                                ? "min-w-[12rem] max-w-[16rem] align-top"
-                                : ""
+                              ? "min-w-[16rem] w-[24rem] max-w-[28rem]"
+                              : column.key === "plantName" || column.key === "materialDescription"
+                                ? "min-w-[10rem] max-w-[16rem]"
+                                : column.key === "billNo" || column.key === "unit" || column.key === "materialUnit"
+                                  ? "min-w-[5.5rem] max-w-[8rem]"
+                                  : ""
                           }`}
                         >
                           {renderCell(row, rowIndex, column, resolved)}

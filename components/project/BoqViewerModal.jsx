@@ -1,9 +1,33 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import ActivityBillSearch, { scrollToActivityRow } from "@/components/project/ActivityBillSearch"
 import Icon from "@/components/icon/icon"
 import { formatBoqRate, parseBoqRateInput } from "@/lib/boqData"
 import { calculateBoqBillCost } from "@/lib/boqBillCost.mjs"
+import { billNumberForBoqItem } from "@/lib/boqNumberedRows"
+
+function GrowingTextarea({ value, onChange, ariaLabel, className }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    const element = ref.current
+    if (!element) return
+    element.style.height = "auto"
+    element.style.height = `${Math.max(element.scrollHeight, 40) + 2}px`
+  }, [value])
+
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      wrap="soft"
+      value={value}
+      onChange={onChange}
+      aria-label={ariaLabel}
+      className={className}
+    />
+  )
+}
 
 function draftCost(item) {
   const rate = parseBoqRateInput(item?.billRate)
@@ -22,7 +46,7 @@ function draftFromBoq(boq) {
     id: item.id,
     itemName: item.itemName ?? "",
     unit: item.unit ?? "",
-    itemNo: item.itemNo ?? "",
+    itemNo: billNumberForBoqItem(item),
     quantity: item.quantity ?? "",
     allowableRate: item.allowableRate ?? "",
     billRate: item.billRate ?? "",
@@ -68,9 +92,32 @@ function normalizeDraftItems(draftItems) {
     })
 }
 
-function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPdf }) {
+function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPdf, initialItemId = "" }) {
   const [draftItems, setDraftItems] = useState(() => draftFromBoq(boq))
   const [saveError, setSaveError] = useState("")
+  const [activeItemId, setActiveItemId] = useState("")
+  const tableScrollRef = useRef(null)
+  useEffect(() => {
+    if (!initialItemId) return undefined
+    setActiveItemId(initialItemId)
+    const timer = window.setTimeout(() => {
+      scrollToActivityRow(tableScrollRef.current, "data-boq-item-id", initialItemId)
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [initialItemId])
+
+  const searchableActivities = useMemo(
+    () =>
+      draftItems
+        .map((item, index) => ({
+          id: item.id,
+          index,
+          billNo: String(item.itemNo ?? "").trim(),
+          description: String(item.itemName ?? "").trim(),
+        }))
+        .filter((item) => item.description),
+    [draftItems]
+  )
 
   const updateItem = (itemId, field, value) => {
     setDraftItems((current) =>
@@ -134,7 +181,7 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
         className="flex max-h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-zinc-200 bg-zinc-50 px-6 py-4">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-zinc-200 bg-zinc-50 px-6 py-4">
           <div className="min-w-0">
             <h2 id="boq-viewer-title" className="text-xl font-semibold text-zinc-900">
               {boq.name}
@@ -157,36 +204,52 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
           </button>
         </div>
 
-        <div className="overflow-auto px-6 py-4">
-          <table className="min-w-full border-collapse text-sm">
-            <thead>
-              <tr className="bg-zinc-50">
-                <th className="border border-zinc-200 px-3 py-2 text-left font-semibold text-zinc-700 w-20 whitespace-nowrap">
+        {draftItems.length > 0 ? (
+          <div className="shrink-0 border-b border-zinc-200 bg-white px-6 py-3">
+            <ActivityBillSearch
+              inputId="view-boq-search"
+              activities={searchableActivities}
+              onSelect={(item) => {
+                if (!item?.id) return
+                setActiveItemId(item.id)
+                window.setTimeout(() => {
+                  scrollToActivityRow(tableScrollRef.current, "data-boq-item-id", item.id)
+                }, 40)
+              }}
+            />
+          </div>
+        ) : null}
+
+        <div ref={tableScrollRef} className="min-h-0 flex-1 overflow-auto">
+          <table className="min-w-full border-separate border-spacing-0 text-sm">
+            <thead className="sticky top-0 z-30">
+              <tr>
+                <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-left font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)] w-24">
                   Bill No.
                 </th>
-                <th className="border border-zinc-200 px-3 py-2 text-left font-semibold text-zinc-700 min-w-[18rem] w-[40%]">
+                <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-left font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)] min-w-[18rem] w-[40%]">
                   Description
                 </th>
-                <th className="border border-zinc-200 px-3 py-2 text-left font-semibold text-zinc-700">
+                <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-left font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
                   Unit
                 </th>
-                <th className="border border-zinc-200 px-3 py-2 text-right font-semibold text-zinc-700">
+                <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
                   BOQ quantity
                 </th>
-                <th className="border border-zinc-200 px-3 py-2 text-right font-semibold text-zinc-700">
+                <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
                   Allowable rate
                 </th>
-                <th className="border border-zinc-200 px-3 py-2 text-right font-semibold text-zinc-700">
+                <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
                   Allowable cost
                 </th>
-                <th className="border border-zinc-200 px-3 py-2 text-right font-semibold text-zinc-700">
+                <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
                   Bill rate
                 </th>
-                <th className="border border-zinc-200 px-3 py-2 text-right font-semibold text-zinc-700">
+                <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
                   Bill cost
                 </th>
                 {editable && onSave ? (
-                  <th className="border border-zinc-200 px-3 py-2 text-right font-semibold text-zinc-700 w-24">
+                  <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)] w-24">
                     Delete
                   </th>
                 ) : null}
@@ -194,11 +257,16 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
             </thead>
             <tbody>
               {draftItems.map((item) => (
-                <tr key={item.id} className="bg-white align-top">
-                  <td className="border border-zinc-200 px-2 py-1.5 align-top w-20">
+                <tr
+                  key={item.id}
+                  data-boq-item-id={item.id}
+                  className={`align-top ${
+                    item.id === activeItemId ? "bg-emerald-50 ring-2 ring-inset ring-emerald-500" : "bg-white"
+                  }`}
+                >
+                  <td className="border border-zinc-200 px-2 py-1.5 align-top w-24 max-w-[7rem] whitespace-normal break-words [overflow-wrap:anywhere]">
                     {editable ? (
-                      <input
-                        type="text"
+                      <GrowingTextarea
                         value={item.itemNo || ""}
                         onChange={(event) => {
                           const raw = event.target.value.trim()
@@ -210,40 +278,39 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
                           }
                           updateItem(item.id, "itemNo", raw)
                         }}
-                        placeholder="e.g. 2.2"
-                        className="w-full rounded border border-zinc-200 bg-white px-2 py-1.5 text-sm tabular-nums font-medium text-zinc-900 outline-none ring-emerald-600/20 focus:border-emerald-400 focus:ring-2"
-                        aria-label="Bill number"
+                        ariaLabel="Bill number"
+                        className="box-border block w-full min-h-[2.5rem] resize-none overflow-hidden whitespace-pre-wrap break-words rounded border border-zinc-200 bg-white px-2 py-1.5 text-sm font-medium leading-snug text-zinc-900 outline-none [overflow-wrap:anywhere] ring-emerald-600/20 focus:border-emerald-400 focus:ring-2"
                       />
                     ) : (
-                      <span className="block px-1 text-sm tabular-nums font-medium text-zinc-900">
+                      <span className="block whitespace-pre-wrap break-words px-1 text-sm font-medium leading-snug text-zinc-900 [overflow-wrap:anywhere]">
                         {item.itemNo || "—"}
                       </span>
                     )}
                   </td>
-                  <td className="border border-zinc-200 px-2 py-1.5 align-top min-w-[18rem] max-w-[28rem]">
+                  <td className="border border-zinc-200 px-2 py-1.5 align-top min-w-[18rem] max-w-[28rem] whitespace-normal break-words [overflow-wrap:anywhere]">
                     {editable ? (
-                      <textarea
-                        rows={Math.max(2, Math.ceil(String(item.itemName ?? "").length / 48))}
+                      <GrowingTextarea
                         value={item.itemName}
                         onChange={(event) => updateItem(item.id, "itemName", event.target.value)}
-                        className="w-full resize-y rounded border border-zinc-200 bg-white px-2 py-1.5 text-sm leading-snug text-zinc-900 whitespace-pre-wrap break-words outline-none ring-emerald-600/20 focus:border-emerald-400 focus:ring-2"
+                        ariaLabel="Activity description"
+                        className="box-border block w-full min-h-[2.5rem] resize-none overflow-hidden whitespace-pre-wrap break-words rounded border border-zinc-200 bg-white px-2 py-1.5 text-sm leading-snug text-zinc-900 outline-none [overflow-wrap:anywhere] ring-emerald-600/20 focus:border-emerald-400 focus:ring-2"
                       />
                     ) : (
-                      <span className="block px-1 text-sm leading-snug text-zinc-900 whitespace-pre-wrap break-words">
+                      <span className="block whitespace-pre-wrap break-words px-1 text-sm leading-snug text-zinc-900 [overflow-wrap:anywhere]">
                         {item.itemName}
                       </span>
                     )}
                   </td>
-                  <td className="border border-zinc-200 px-2 py-1.5">
+                  <td className="max-w-[8rem] border border-zinc-200 px-2 py-1.5 align-top whitespace-normal break-words [overflow-wrap:anywhere]">
                     {editable ? (
-                      <input
-                        type="text"
+                      <GrowingTextarea
                         value={item.unit ?? ""}
                         onChange={(event) => updateItem(item.id, "unit", event.target.value)}
-                        className="w-24 rounded border border-zinc-200 bg-white px-2 py-1.5 text-sm text-zinc-900 outline-none ring-emerald-600/20 focus:border-emerald-400 focus:ring-2"
+                        ariaLabel="Unit"
+                        className="box-border block w-full min-h-[2.5rem] resize-none overflow-hidden whitespace-pre-wrap break-words rounded border border-zinc-200 bg-white px-2 py-1.5 text-sm leading-snug text-zinc-900 outline-none [overflow-wrap:anywhere] ring-emerald-600/20 focus:border-emerald-400 focus:ring-2"
                       />
                     ) : (
-                      <span className="px-1 text-zinc-900">{item.unit || "—"}</span>
+                      <span className="block whitespace-pre-wrap break-words px-1 text-zinc-900 [overflow-wrap:anywhere]">{item.unit || "—"}</span>
                     )}
                   </td>
                   <td className="border border-zinc-200 px-2 py-1.5">
@@ -261,26 +328,26 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
                       </span>
                     )}
                   </td>
-                  <td className="border border-zinc-200 px-2 py-1.5">
-                    <span className="block px-1 text-right tabular-nums text-zinc-900">
+                  <td className="border border-zinc-200 px-2 py-1.5 align-top whitespace-normal break-words">
+                    <span className="block whitespace-pre-wrap break-words px-1 text-right tabular-nums text-zinc-900">
                       {formatBoqRate(item.allowableRate)}
                     </span>
                   </td>
-                  <td className="border border-zinc-200 px-2 py-1.5">
-                    <span className="block px-1 text-right tabular-nums text-zinc-900">
+                  <td className="border border-zinc-200 px-2 py-1.5 align-top whitespace-normal break-words">
+                    <span className="block whitespace-pre-wrap break-words px-1 text-right tabular-nums text-zinc-900">
                       {(() => {
                         const liveCost = draftAllowableCost(item)
                         return liveCost === "" || liveCost == null ? "—" : formatBoqRate(liveCost)
                       })()}
                     </span>
                   </td>
-                  <td className="border border-zinc-200 px-2 py-1.5">
-                    <span className="block px-1 text-right tabular-nums text-zinc-900">
+                  <td className="border border-zinc-200 px-2 py-1.5 align-top whitespace-normal break-words">
+                    <span className="block whitespace-pre-wrap break-words px-1 text-right tabular-nums text-zinc-900">
                       {formatBoqRate(item.billRate)}
                     </span>
                   </td>
-                  <td className="border border-zinc-200 px-2 py-1.5">
-                    <span className="block px-1 text-right tabular-nums text-zinc-900">
+                  <td className="border border-zinc-200 px-2 py-1.5 align-top whitespace-normal break-words">
+                    <span className="block whitespace-pre-wrap break-words px-1 text-right tabular-nums text-zinc-900">
                       {(() => {
                         const liveCost = draftCost(item)
                         return liveCost === "" || liveCost == null ? "—" : formatBoqRate(liveCost)
@@ -306,7 +373,7 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
           </table>
         </div>
 
-        <div className="border-t border-zinc-200 bg-zinc-50 px-6 py-3">
+        <div className="shrink-0 border-t border-zinc-200 bg-zinc-50 px-6 py-3">
           {saveError ? <p className="mb-2 text-sm text-red-600">{saveError}</p> : null}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-zinc-600">
@@ -369,7 +436,14 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
   )
 }
 
-export default function BoqViewerModal({ boq, editable = true, onClose, onSave, onViewPdf }) {
+export default function BoqViewerModal({
+  boq,
+  editable = true,
+  onClose,
+  onSave,
+  onViewPdf,
+  initialItemId = "",
+}) {
   if (!boq) return null
 
   return (
@@ -380,6 +454,7 @@ export default function BoqViewerModal({ boq, editable = true, onClose, onSave, 
       onClose={onClose}
       onSave={onSave}
       onViewPdf={onViewPdf}
+      initialItemId={initialItemId}
     />
   )
 }

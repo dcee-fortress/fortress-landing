@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
+import ActivityBillSearch from "@/components/project/ActivityBillSearch"
 import Icon from "@/components/icon/icon"
 import BoqViewerModal from "@/components/project/BoqViewerModal"
 import {
@@ -21,6 +22,7 @@ import {
   updateProjectBoqName,
 } from "@/lib/boqData"
 import { propagateBoqItemDescriptionEdits } from "@/lib/boqDescriptionSync"
+import { billNumberForBoqItem } from "@/lib/boqNumberedRows"
 
 function defaultBoqName(fileName) {
   return fileName?.replace(/\.[^.]+$/, "") ?? ""
@@ -64,6 +66,9 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
   const [savedBoqId, setSavedBoqId] = useState(null)
   const [viewBoq, setViewBoq] = useState(null)
   const [listRevision, setListRevision] = useState(0)
+  const [activePreviewId, setActivePreviewId] = useState("")
+  const [focusBoqItemId, setFocusBoqItemId] = useState("")
+  const previewScrollRef = useRef(null)
 
   const projectBoqs = useMemo(() => {
     void version
@@ -173,11 +178,12 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
     if (!viewBoq) return
     const previousItems = viewBoq.items ?? []
 
+    const rated = applyRateBuildUpRates(projectId, items)
     if (viewBoq.id === "preview") {
-      setPendingUpload((current) => (current ? { ...current, items } : current))
-      setViewBoq((current) => (current ? { ...current, items: applyRateBuildUpRates(projectId, items) } : null))
+      setPendingUpload((current) => (current ? { ...current, items: rated } : current))
+      setViewBoq((current) => (current ? { ...current, items: rated } : null))
       if (savedBoqId) {
-        updateProjectBoqItems(projectId, savedBoqId, items)
+        updateProjectBoqItems(projectId, savedBoqId, rated)
         propagateBoqItemDescriptionEdits(projectId, previousItems, items)
         syncRateBuildUpFromBoq(projectId)
         setListRevision((current) => current + 1)
@@ -187,12 +193,10 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
       return
     }
 
-    updateProjectBoqItems(projectId, viewBoq.id, items)
-    propagateBoqItemDescriptionEdits(projectId, previousItems, items)
+    updateProjectBoqItems(projectId, viewBoq.id, rated)
+    propagateBoqItemDescriptionEdits(projectId, previousItems, rated)
     syncRateBuildUpFromBoq(projectId)
-    setViewBoq((current) =>
-      current ? { ...current, items: applyRateBuildUpRates(projectId, items) } : null
-    )
+    setViewBoq((current) => (current ? { ...current, items: rated } : null))
     setListRevision((current) => current + 1)
     setStatus(
       `Saved "${viewBoq.name}" (${items.length} item${items.length === 1 ? "" : "s"}). Rate build up and BOQ-linked pages updated.`
@@ -335,44 +339,76 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
                 rate come from the saved Rate build-up for the same activity. Bill cost = bill rate × BOQ
                 quantity. Allowable cost = allowable rate × BOQ quantity.
               </p>
-              <div className="max-h-80 overflow-auto">
-                <table className="min-w-full border-collapse text-sm">
-                  <thead>
-                    <tr className="bg-emerald-50 text-left">
-                      <th className="border-b border-emerald-100 px-3 py-2 font-semibold text-emerald-950">
+              <div className="border-b border-emerald-100 px-3 py-2">
+                <ActivityBillSearch
+                  inputId="uploaded-boq-template-search"
+                  activities={pendingBoqItems
+                    .map((item, index) => ({
+                      id: item.id,
+                      index,
+                      billNo: billNumberForBoqItem(item),
+                      description: String(item.itemName ?? "").trim(),
+                    }))
+                    .filter((item) => item.description)}
+                  onSelect={(item) => {
+                    if (!item?.id) return
+                    setActivePreviewId(item.id)
+                    setFocusBoqItemId(item.id)
+                    setViewBoq(
+                      templateBoq(
+                        projectId,
+                        buildPreviewBoq({
+                          name: boqName,
+                          fileName: pendingUpload.fileName,
+                          items: pendingBoqItems,
+                        })
+                      )
+                    )
+                  }}
+                />
+              </div>
+              <div ref={previewScrollRef} className="max-h-80 overflow-auto">
+                <table className="min-w-full border-separate border-spacing-0 text-sm">
+                  <thead className="sticky top-0 z-20">
+                    <tr className="text-left">
+                      <th className="sticky top-0 z-20 border-b border-emerald-100 bg-emerald-50 px-3 py-2 font-semibold text-emerald-950 shadow-[0_1px_0_0_rgb(209,250,229)]">
                         Bill No.
                       </th>
-                      <th className="border-b border-emerald-100 px-3 py-2 font-semibold text-emerald-950">
+                      <th className="sticky top-0 z-20 border-b border-emerald-100 bg-emerald-50 px-3 py-2 font-semibold text-emerald-950 shadow-[0_1px_0_0_rgb(209,250,229)]">
                         Description
                       </th>
-                      <th className="border-b border-emerald-100 px-3 py-2 font-semibold text-emerald-950">
+                      <th className="sticky top-0 z-20 border-b border-emerald-100 bg-emerald-50 px-3 py-2 font-semibold text-emerald-950 shadow-[0_1px_0_0_rgb(209,250,229)]">
                         Unit
                       </th>
-                      <th className="border-b border-emerald-100 px-3 py-2 text-right font-semibold text-emerald-950">
+                      <th className="sticky top-0 z-20 border-b border-emerald-100 bg-emerald-50 px-3 py-2 text-right font-semibold text-emerald-950 shadow-[0_1px_0_0_rgb(209,250,229)]">
                         BOQ quantity
                       </th>
-                      <th className="border-b border-emerald-100 px-3 py-2 text-right font-semibold text-emerald-950">
+                      <th className="sticky top-0 z-20 border-b border-emerald-100 bg-emerald-50 px-3 py-2 text-right font-semibold text-emerald-950 shadow-[0_1px_0_0_rgb(209,250,229)]">
                         Allowable rate
                       </th>
-                      <th className="border-b border-emerald-100 px-3 py-2 text-right font-semibold text-emerald-950">
+                      <th className="sticky top-0 z-20 border-b border-emerald-100 bg-emerald-50 px-3 py-2 text-right font-semibold text-emerald-950 shadow-[0_1px_0_0_rgb(209,250,229)]">
                         Allowable cost
                       </th>
-                      <th className="border-b border-emerald-100 px-3 py-2 text-right font-semibold text-emerald-950">
+                      <th className="sticky top-0 z-20 border-b border-emerald-100 bg-emerald-50 px-3 py-2 text-right font-semibold text-emerald-950 shadow-[0_1px_0_0_rgb(209,250,229)]">
                         Bill rate
                       </th>
-                      <th className="border-b border-emerald-100 px-3 py-2 text-right font-semibold text-emerald-950">
+                      <th className="sticky top-0 z-20 border-b border-emerald-100 bg-emerald-50 px-3 py-2 text-right font-semibold text-emerald-950 shadow-[0_1px_0_0_rgb(209,250,229)]">
                         Bill cost
                       </th>
                     </tr>
                   </thead>
                   <tbody>
                     {applyRateBuildUpRates(projectId, pendingBoqItems).map((item) => (
-                      <tr key={item.id}>
-                        <td className="border-b border-emerald-50 px-3 py-2 tabular-nums text-zinc-900">
-                          {item.itemNo || "—"}
+                      <tr
+                        key={item.id}
+                        data-boq-item-id={item.id}
+                        className={item.id === activePreviewId ? "bg-emerald-50" : undefined}
+                      >
+                        <td className="max-w-[7rem] whitespace-pre-wrap break-words border-b border-emerald-50 px-3 py-2 align-top font-medium text-zinc-900 [overflow-wrap:anywhere]">
+                          {billNumberForBoqItem(item) || "—"}
                         </td>
-                        <td className="whitespace-pre-wrap border-b border-emerald-50 px-3 py-2 text-zinc-900">{item.itemName}</td>
-                        <td className="border-b border-emerald-50 px-3 py-2 text-zinc-700">{item.unit || "—"}</td>
+                        <td className="max-w-[28rem] whitespace-pre-wrap break-words border-b border-emerald-50 px-3 py-2 align-top text-zinc-900 [overflow-wrap:anywhere]">{item.itemName}</td>
+                        <td className="max-w-[8rem] whitespace-pre-wrap break-words border-b border-emerald-50 px-3 py-2 align-top text-zinc-700 [overflow-wrap:anywhere]">{item.unit || "—"}</td>
                         <td className="border-b border-emerald-50 px-3 py-2 text-right tabular-nums text-zinc-900">
                           {item.quantity == null || item.quantity === "" ? "—" : item.quantity}
                         </td>
@@ -474,7 +510,11 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
 
       <BoqViewerModal
         boq={viewBoq}
-        onClose={() => setViewBoq(null)}
+        initialItemId={focusBoqItemId}
+        onClose={() => {
+          setViewBoq(null)
+          setFocusBoqItemId("")
+        }}
         onSave={handleBoqSave}
         onViewPdf={handleViewBoqPdf}
       />

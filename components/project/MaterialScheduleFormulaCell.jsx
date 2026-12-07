@@ -102,6 +102,13 @@ export default function MaterialScheduleFormulaCell({
     sourceRef.current = source
   }, [source])
 
+  const fitWrappedHeight = () => {
+    const el = inputRef.current
+    if (!el || el.tagName !== "TEXTAREA") return
+    el.style.height = "auto"
+    el.style.height = `${Math.max(el.scrollHeight, 44) + 2}px`
+  }
+
   useEffect(() => {
     if (!inputRef.current) return
     // Keep the field in sync when rows change from outside (Undo, paste, replace).
@@ -120,11 +127,13 @@ export default function MaterialScheduleFormulaCell({
       lastEmittedRef.current = source
       setDraft(source)
       inputRef.current.value = source || idleValue
+      fitWrappedHeight()
       return
     }
     if (!focusedRef.current) {
       inputRef.current.value = idleValue
     }
+    fitWrappedHeight()
   }, [idleValue, source])
 
   const showFormatted = (value) => {
@@ -226,10 +235,12 @@ export default function MaterialScheduleFormulaCell({
     else entrySuggestions.update(text, element)
   }
 
-  // Descriptive / text cells wrap by default; numeric stay single-line unless forced.
+  // Descriptive / text cells wrap and grow so the whole entry stays visible.
   const shouldWrap = wrapText === true || (wrapText !== false && !numeric)
 
-  const fieldClassName = `w-full min-w-[7rem] rounded-md border bg-white px-2 py-1.5 text-sm outline-none ${
+  const fieldClassName = `w-full rounded-md border bg-white px-2 py-1.5 text-sm outline-none ${
+    shouldWrap ? "min-w-0" : "min-w-[7rem]"
+  } ${
     isSelected
       ? "border-blue-500 ring-2 ring-blue-500/20"
       : "border-zinc-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
@@ -237,7 +248,7 @@ export default function MaterialScheduleFormulaCell({
     showAnswerWeight ? "font-bold text-zinc-900" : "text-zinc-900"
   } ${
     shouldWrap
-      ? "min-h-[2.75rem] resize-y whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-snug"
+      ? "box-border block min-h-[2.75rem] resize-none overflow-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-snug"
       : ""
   }`
 
@@ -253,6 +264,7 @@ export default function MaterialScheduleFormulaCell({
         setMenuOpen(false)
         refreshEntrySuggestions(idleValue, event.currentTarget)
         onLiveChange?.(null)
+        fitWrappedHeight()
         return
       }
       formulaEditRef.current = true
@@ -265,6 +277,7 @@ export default function MaterialScheduleFormulaCell({
       setMenuOpen(isFormula(sourceRef.current) || sourceRef.current === "=")
       refreshEntrySuggestions(sourceRef.current, event.currentTarget)
       onLiveChange?.(sourceRef.current)
+      fitWrappedHeight()
     },
     onDoubleClick: (event) => {
       if (!revealFormulaOnDoubleClick) return
@@ -285,6 +298,7 @@ export default function MaterialScheduleFormulaCell({
       refreshEntrySuggestions(text, event.currentTarget)
       onLiveChange?.(text)
       persistDraft(text)
+      fitWrappedHeight()
     },
     onBlur: () => {
       focusedRef.current = false
@@ -357,12 +371,13 @@ export default function MaterialScheduleFormulaCell({
   }
 
   return (
-    <div className={`relative min-w-[7rem] ${shouldWrap ? "min-w-[10rem] max-w-[20rem]" : ""}`}>
+    <div className={`relative w-full min-w-0 ${shouldWrap ? "" : "min-w-[7rem]"}`}>
       {shouldWrap ? (
         <textarea
           ref={inputRef}
           {...TEXT_KEYBOARD_PROPS}
-          rows={2}
+          rows={1}
+          wrap="soft"
           defaultValue={idleValue}
           placeholder={autoAnswer ? "" : ""}
           aria-label={columnLabel}

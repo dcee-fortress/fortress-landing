@@ -845,10 +845,14 @@ function MaterialScheduleEditor({
                               : undefined
                           }
                           onMouseLeave={showsHoverCard ? closeHoverCard : undefined}
-                          className={`px-3 py-3 ${
+                          className={`px-3 py-3 align-top whitespace-normal break-words [overflow-wrap:anywhere] ${
                             column.key === "activityDescription" || column.key === "details"
-                              ? "min-w-[12rem] max-w-[22rem] whitespace-normal break-words [overflow-wrap:anywhere]"
-                              : ""
+                              ? "min-w-[12rem] max-w-[22rem]"
+                              : column.key === "plantName" || column.key === "materialDescription"
+                                ? "min-w-[10rem] max-w-[16rem]"
+                                : column.key === "unit" || column.key === "materialUnit"
+                                  ? "min-w-[4.5rem] max-w-[8rem]"
+                                  : ""
                           }`}
                         >
                           {column.key === "activityDescription" ? (
@@ -906,7 +910,7 @@ function MaterialScheduleEditor({
                               column.key === "materialDescription" ||
                               column.key === "materialUnit") ? (
                             <div
-                              className="min-w-[8rem] rounded bg-zinc-50 px-2 py-1.5 text-sm text-zinc-800"
+                              className="min-w-[8rem] max-w-[16rem] whitespace-pre-wrap break-words rounded bg-zinc-50 px-2 py-1.5 text-sm leading-snug text-zinc-800 [overflow-wrap:anywhere]"
                               title="Rolls from Rate build-up for this activity"
                             >
                               {String(rawValue).trim() || "—"}
@@ -923,7 +927,7 @@ function MaterialScheduleEditor({
                             </div>
                           ) : column.key === "unit" ? (
                             <div
-                              className="px-2 py-1.5 text-sm text-zinc-900"
+                              className="max-w-[8rem] whitespace-pre-wrap break-words px-2 py-1.5 text-sm leading-snug text-zinc-900 [overflow-wrap:anywhere]"
                               title="Unit is taken automatically from the selected BOQ description"
                             >
                               {String(row[column.key] ?? row.unit ?? "").trim() || "—"}
@@ -961,6 +965,7 @@ function MaterialScheduleEditor({
                               }
                               align={column.align}
                               numeric={column.numeric}
+                              wrapText={!column.numeric}
                               columnLabel={column.label}
                               suggest={
                                 MATERIAL_MEMORY_KEYS.includes(column.key)
