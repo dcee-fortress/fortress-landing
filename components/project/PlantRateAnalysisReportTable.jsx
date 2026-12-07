@@ -54,7 +54,11 @@ export default function PlantRateAnalysisReportTable({
                   <td className="border border-zinc-200 px-3 py-2 text-right tabular-nums text-zinc-900">
                     {row.production || "—"}
                   </td>
-                  <td className="border border-zinc-200 px-3 py-2 text-right font-semibold tabular-nums text-zinc-900">
+                  <td
+                    className={`border border-zinc-200 px-3 py-2 text-right font-semibold tabular-nums ${
+                      row.dailyRate === "N/A" ? "text-red-600" : "text-zinc-900"
+                    }`}
+                  >
                     {formatDailyRate(row.dailyRate)}
                   </td>
                 </tr>
@@ -69,7 +73,11 @@ export default function PlantRateAnalysisReportTable({
                 <td className="border border-zinc-200 px-3 py-2 text-right tabular-nums text-zinc-900">
                   {totals.production || "—"}
                 </td>
-                <td className="border border-zinc-200 px-3 py-2 text-right tabular-nums text-zinc-900">
+                <td
+                  className={`border border-zinc-200 px-3 py-2 text-right tabular-nums ${
+                    totals.dailyRate === "N/A" ? "font-semibold text-red-600" : "text-zinc-900"
+                  }`}
+                >
                   {formatDailyRate(totals.dailyRate)}
                 </td>
               </tr>

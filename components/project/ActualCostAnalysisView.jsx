@@ -753,7 +753,9 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
         return (
           <div
             className={`px-2 py-1.5 text-right tabular-nums ${
-              column.key === "billRate"
+              resolved?.[column.key] === "N/A"
+                ? "text-sm font-semibold text-red-600"
+                : column.key === "billRate"
                 ? "text-base font-bold text-zinc-950"
                 : "text-sm font-semibold text-zinc-900"
             }`}
@@ -768,7 +770,9 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       return (
         <div
           className={`px-2 py-1.5 text-right tabular-nums ${
-            column.key === "billRate"
+            resolved?.[column.key] === "N/A"
+              ? "text-sm font-semibold text-red-600"
+              : column.key === "billRate"
               ? "text-base font-bold text-zinc-950"
               : "text-sm font-medium text-zinc-900"
           }`}

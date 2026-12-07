@@ -67,7 +67,11 @@ export default function RatesBoqReportTable({ rows, period, emptyMessage }) {
               <td className="border border-zinc-200 px-3 py-2 text-zinc-700">
                 {formatUnit(row.unit || row.boqUnit)}
               </td>
-              <td className="border border-zinc-200 px-3 py-2 text-right font-medium tabular-nums text-zinc-900">
+              <td
+                className={`border border-zinc-200 px-3 py-2 text-right font-medium tabular-nums ${
+                  row.actualRate === "N/A" ? "font-semibold text-red-600" : "text-zinc-900"
+                }`}
+              >
                 {formatBoqRate(row.actualRate)}
               </td>
               <td className="border border-zinc-200 px-3 py-2 text-right tabular-nums text-zinc-900">

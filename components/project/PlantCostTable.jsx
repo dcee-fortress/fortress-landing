@@ -42,7 +42,11 @@ export default function PlantCostTable({ projectId, period, fileId }) {
           </span>
           {" · "}
           {period === "project-to-date" ? "Project" : "Period"} rate:{" "}
-          <span className="font-semibold tabular-nums text-zinc-900">
+          <span
+            className={`font-semibold tabular-nums ${
+              summary.totals.dailyRate === "N/A" ? "text-red-600" : "text-zinc-900"
+            }`}
+          >
             {formatDailyRate(summary.totals.dailyRate)}
           </span>
         </p>

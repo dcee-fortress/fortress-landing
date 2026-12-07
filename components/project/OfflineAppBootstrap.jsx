@@ -11,7 +11,7 @@ import {
 } from "@/lib/groveClientStore"
 import { SYNC_STATUS_EVENT } from "@/lib/syncStatus"
 import { isRodcroftHost } from "@/lib/hostApps"
-import { DASHBOARD_VIEWS, PROJECT_HOME_HUBS } from "@/lib/projectRoutes"
+import { warmInstalledRodcroftApp } from "@/lib/warmOfflineApp"
 import {
   getOfflinePendingCount,
   hasOfflineQueue,
@@ -129,62 +129,10 @@ export default function OfflineAppBootstrap() {
 
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange)
 
-    /** Save the installed Rodcroft screens on this phone while a connection is available. */
+    /** Save the whole Rodcroft interface on this phone while a connection is available. */
     const prefetchShell = () => {
       if (!readOnline() || cancelled) return
-      const paths = new Set([
-        window.location.pathname,
-        window.location.pathname.replace(/\/$/, "") || "/",
-        "/~offline",
-      ])
-      try {
-        const last = window.sessionStorage.getItem("rodcroft-last-path")
-        if (last && last.startsWith("/project/")) paths.add(last)
-      } catch {
-        /* ignore */
-      }
-      const match = window.location.pathname.match(/^(\/project\/[^/]+)/)
-      if (match) {
-        const root = match[1]
-        paths.add(root)
-        for (const hub of PROJECT_HOME_HUBS) paths.add(`${root}/dashboard/${hub.view}`)
-        for (const view of Object.keys(DASHBOARD_VIEWS)) paths.add(`${root}/dashboard/${view}`)
-        ;[
-          `${root}/dashboard/qs-overview/daily`,
-          `${root}/dashboard/qs-overview/weekly`,
-          `${root}/dashboard/qs-overview/monthly`,
-          `${root}/dashboard/qs-overview/project-to-date`,
-          `${root}/dashboard/rate-analysis/actual-cost`,
-          `${root}/dashboard/fuel-schedule/daily`,
-          `${root}/dashboard/fuel-schedule/weekly`,
-          `${root}/dashboard/fuel-schedule/monthly`,
-          `${root}/dashboard/fuel-schedule/project-to-date`,
-          `${root}/dashboard/fuel-schedule/fuel-received/daily`,
-          `${root}/dashboard/material-schedule/on-site/daily`,
-          `${root}/dashboard/material-schedule/material-received/daily`,
-          `${root}/dashboard/material-schedule/bulk-material-request/daily`,
-          `${root}/dashboard/site-reports/daily`,
-          `${root}/dashboard/site-reports/weekly`,
-          `${root}/dashboard/site-reports/monthly`,
-        ].forEach((path) => paths.add(path))
-      }
-      const list = [...paths]
-      let index = 0
-      const next = () => {
-        if (cancelled || !readOnline() || index >= list.length) return
-        const path = list[index]
-        index += 1
-        void fetch(path, {
-          credentials: "same-origin",
-          cache: "no-cache",
-          headers: { Accept: "text/html" },
-        })
-          .catch(() => {})
-          .finally(() => {
-            window.setTimeout(next, 200)
-          })
-      }
-      next()
+      void warmInstalledRodcroftApp({ isCancelled: () => cancelled || !readOnline() })
     }
 
     void navigator.serviceWorker
@@ -200,8 +148,7 @@ export default function OfflineAppBootstrap() {
         window.addEventListener("online", tryUpdate)
         window.addEventListener("online", prefetchShell)
         if (reg.waiting && readOnline()) tryUpdate()
-        // Warm page cache soon so the next online open matches airplane-mode speed.
-        window.setTimeout(prefetchShell, 2_500)
+        window.setTimeout(prefetchShell, 800)
       })
       .catch(() => {
         /* SW missing until production build generates public/sw.js */
@@ -263,8 +210,7 @@ export default function OfflineAppBootstrap() {
         role="status"
         className="pointer-events-none fixed inset-x-0 top-0 z-[80] bg-amber-500 px-3 py-1.5 text-center text-xs font-medium text-zinc-900"
       >
-        Airplane / offline mode — full Rodcroft on this device. Changes save locally and sync when
-        you reconnect.
+        Offline — Rodcroft stays open on this phone. Entries sync when internet is back.
       </div>
     ) : pendingOffline && !syncing ? (
       <div
@@ -286,8 +232,8 @@ export default function OfflineAppBootstrap() {
           <p className="text-sm font-semibold text-zinc-900">Install Rodcroft</p>
           <p className="text-xs text-zinc-600">
             {installEvent
-              ? "Add Rodcroft to your home screen. After it opens once online, valuations and QS tools keep working in airplane mode."
-              : "On iPhone: tap Share, then Add to Home Screen. Open it once online so pages are saved for offline use."}
+              ? "Add Rodcroft to your home screen. Open it once with internet so the whole interface is saved on the phone. After that it opens with no signal. Internet is only for syncing entries."
+              : "On iPhone: tap Share, then Add to Home Screen. Open it once with internet so the whole interface is saved on the phone."}
           </p>
           <div className="flex gap-2">
             <button

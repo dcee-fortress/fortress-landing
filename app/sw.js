@@ -235,7 +235,7 @@ async function warmStaticAssets(response) {
   const urls = []
   const pattern = /(?:src|href)="(\/_next\/static\/[^"]+)"/g
   let match = pattern.exec(html)
-  while (match && urls.length < 40) {
+  while (match && urls.length < 120) {
     urls.push(match[1])
     match = pattern.exec(html)
   }
@@ -301,9 +301,26 @@ function cachedDocumentPath(response) {
   return ""
 }
 
+/** Closest saved parent, so an uncached day still opens its section instead of a dead page. */
+async function longestCachedAncestor(pathKey) {
+  const pathname = String(pathKey || "").split("?")[0]
+  const parts = pathname.split("/").filter(Boolean)
+  if (parts[0] !== "project" || parts.length < 3) return ""
+  for (let length = parts.length - 1; length >= 2; length -= 1) {
+    const candidate = `/${parts.slice(0, length).join("/")}`
+    const hit = await matchCachedPage(candidate)
+    if (hit) return candidate
+  }
+  return ""
+}
+
 async function offlineDocument(pathKey) {
   const cached = await matchCachedPage(pathKey)
   if (cached) return cached
+  const ancestor = await longestCachedAncestor(pathKey)
+  if (ancestor) {
+    return Response.redirect(new URL(ancestor, self.location.origin).href, 302)
+  }
   const shell = await matchOfflineShellFallback(pathKey)
   if (!shell) return offlineShellDocument()
   const requested = pathKey.split("?")[0]
@@ -504,7 +521,7 @@ const serwist = new Serwist({
         cacheName: STATIC_CACHE,
         plugins: [
           new ExpirationPlugin({
-            maxEntries: 400,
+            maxEntries: 800,
             maxAgeSeconds: 30 * 24 * 60 * 60,
           }),
         ],

@@ -655,7 +655,7 @@ function MaterialScheduleEditor({
           <p className="text-sm text-zinc-500">
             {dayLabel} · {slotLabel}
             {simplifiedEntry
-              ? " · Plant rows and material rows roll in from Rate build-up. The Total row holds total cost, unit and daily production. That total cost is the actual cost. Actual rate = total cost ÷ production."
+              ? " · Plant rows and material rows roll in from Rate build-up. The Total row holds total cost, unit and daily production. That total cost is the actual cost. Actual rate = total cost ÷ production. Production 0 and cost 0 is 0. Production 0 and cost above 0 is N/A in red."
               : " · Enter numbers or formulas with figures only, such as =3*4. The answer appears in the cell and is used in rate analysis and the hourly dashboard."}
           </p>
         </header>
@@ -934,10 +934,14 @@ function MaterialScheduleEditor({
                             </div>
                           ) : simplifiedEntry && column.computed ? (
                             <div
-                              className="px-2 py-1.5 text-right text-sm font-medium tabular-nums text-zinc-900"
+                              className={`px-2 py-1.5 text-right text-sm font-medium tabular-nums ${
+                                column.key === "actualRate" && resolvedDisplay === "N/A"
+                                  ? "font-semibold text-red-600"
+                                  : "text-zinc-900"
+                              }`}
                               title={
                                 column.key === "actualRate"
-                                  ? "Actual rate = total cost ÷ daily production"
+                                  ? "Actual rate = total cost ÷ daily production. Production 0 and cost 0 is 0. Production 0 and cost above 0 is N/A."
                                   : column.key === "totalCost"
                                     ? "This total cost is the actual cost"
                                     : "Calculated from the quantities on this row"

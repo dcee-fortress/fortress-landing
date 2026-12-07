@@ -95,7 +95,11 @@ export default function RateAnalysisDetailView({
           <p className="max-w-3xl text-sm text-zinc-600">
             {summary.daysWithEntries} daily file{summary.daysWithEntries === 1 ? "" : "s"} with
             valuations entries · Period actual rate{" "}
-            <span className="font-semibold tabular-nums text-zinc-900">
+            <span
+              className={`font-semibold tabular-nums ${
+                summary.totals.actualRate === "N/A" ? "text-red-600" : "text-zinc-900"
+              }`}
+            >
               {formatDailyRate(summary.totals.actualRate)}
             </span>{" "}
             (dashboard cost ÷ dashboard production)
