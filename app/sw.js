@@ -130,18 +130,21 @@ function isDeviceOffline() {
  */
 async function matchCachedPage(pathnameWithSearch) {
   const cache = await caches.open(PAGE_CACHE)
-  const matchOpts = { ignoreSearch: false, ignoreVary: true }
-  const direct = await cache.match(pathnameWithSearch, matchOpts)
-  if (direct) return direct
-
-  try {
-    const absolute = new URL(pathnameWithSearch, self.location.origin).href
-    const byHref = await cache.match(absolute, matchOpts)
-    if (byHref) return byHref
-  } catch {
-    /* ignore */
+  const pathOnly = String(pathnameWithSearch || "").split("?")[0]
+  const keys = [...new Set([pathnameWithSearch, pathOnly].filter(Boolean))]
+  for (const key of keys) {
+    const direct = await cache.match(key, { ignoreVary: true })
+    if (direct) return direct
+    try {
+      const absolute = new URL(key, self.location.origin).href
+      const byHref = await cache.match(absolute, { ignoreVary: true })
+      if (byHref) return byHref
+      const loose = await cache.match(absolute, { ignoreSearch: true, ignoreVary: true })
+      if (loose) return loose
+    } catch {
+      /* ignore */
+    }
   }
-
   return null
 }
 
@@ -215,9 +218,14 @@ async function putPageCache(pathKey, absoluteHref, response) {
     return
   }
   const cache = await caches.open(PAGE_CACHE)
+  const pathOnly = String(pathKey || "").split("?")[0]
   await Promise.all([
     cache.put(pathKey, stored.clone()).catch(() => {}),
+    pathOnly && pathOnly !== pathKey ? cache.put(pathOnly, stored.clone()).catch(() => {}) : Promise.resolve(),
     absoluteHref ? cache.put(absoluteHref, stored.clone()).catch(() => {}) : Promise.resolve(),
+    pathOnly
+      ? cache.put(new URL(pathOnly, self.location.origin).href, stored.clone()).catch(() => {})
+      : Promise.resolve(),
     warmStaticAssets(stored.clone()),
   ])
 }
@@ -235,7 +243,7 @@ async function warmStaticAssets(response) {
   const urls = []
   const pattern = /(?:src|href)="(\/_next\/static\/[^"]+)"/g
   let match = pattern.exec(html)
-  while (match && urls.length < 120) {
+  while (match && urls.length < 250) {
     urls.push(match[1])
     match = pattern.exec(html)
   }
@@ -331,6 +339,17 @@ async function offlineDocument(pathKey) {
   return shell
 }
 
+async function savedDocument(request) {
+  const url = new URL(request.url)
+  if (isRodcroftShell(url.hostname) && (url.pathname === "/" || url.pathname === "")) {
+    const home = homePath()
+    if (await matchCachedPage(home)) {
+      return Response.redirect(new URL(home, url.origin).href, 302)
+    }
+  }
+  return offlineDocument(url.pathname)
+}
+
 async function handleNavigationRequest({ request, event }) {
   const url = new URL(request.url)
   if (
@@ -339,42 +358,39 @@ async function handleNavigationRequest({ request, event }) {
   ) {
     return Response.redirect(new URL("/", url.origin).href, 302)
   }
-  const pathKey = url.pathname + url.search
-  const offline = isDeviceOffline()
+  const pathKey = url.pathname
   event?.preloadResponse?.catch(() => {})
 
-  // Online opens the live site. The saved copy is only for when the phone is offline.
-  if (!offline) {
-    try {
-      const response = await fetchWithTimeout(request, 8000)
-      if (response?.ok) {
-        event?.waitUntil?.(putPageCache(pathKey, url.href, response.clone()))
-        return response
-      }
-    } catch {
-      /* weak signal — fall through to the saved page */
-    }
-  }
+  // Airplane mode opens the saved app at once. A phone that still says "online"
+  // with no data must not sit on a dead request or replace the saved page.
+  if (isDeviceOffline()) return savedDocument(request)
 
-  if (offline) return offlineDocument(pathKey)
+  const store = (response) => {
+    event?.waitUntil?.(putPageCache(pathKey, new URL(pathKey, url.origin).href, response.clone()))
+  }
 
   try {
-    const response = await fetchWithTimeout(request)
-    if (response.ok) {
-      event?.waitUntil?.(putPageCache(pathKey, url.href, response.clone()))
-    }
-    return response
-  } catch {
-    try {
-      const response = await fetch(request)
-      if (response.ok) {
-        event?.waitUntil?.(putPageCache(pathKey, url.href, response.clone()))
-      }
+    const response = await fetchWithTimeout(request, 2000)
+    if (response?.ok) {
+      store(response)
       return response
-    } catch {
-      return offlineDocument(pathKey)
     }
+  } catch {
+    /* no connection */
   }
+
+  if (await matchCachedPage(pathKey)) return savedDocument(request)
+
+  try {
+    const response = await fetchWithTimeout(request, 8000)
+    if (response?.ok) {
+      store(response)
+      return response
+    }
+  } catch {
+    /* still nothing on the network */
+  }
+  return savedDocument(request)
 }
 
 function isFuelScheduleRsc(request) {
@@ -402,7 +418,8 @@ async function putRsc(cache, request, response) {
   try {
     const url = new URL(request.url)
     const stored = await responseSafeToStore(response, url.pathname + url.search)
-    await cache.put(request, stored)
+    await cache.put(request, stored.clone())
+    await cache.put(url.pathname, stored)
   } catch {
     /* no-store or quota — page HTML cache still opens the screen */
   }
@@ -450,12 +467,13 @@ async function handleRscRequest({ request, event }) {
       const response = await fetch(request)
       if (response.ok) {
         event?.waitUntil?.(Promise.all([putRsc(cache, request, response.clone()), cacheDocumentHtml(request)]))
+        return response
       }
-      return response
+      if (cached) return cached
+      return savedRscOrDocument(request, event)
     } catch {
       if (cached) return cached
-      // Fall through to a real network retry without timeout — never empty 503 online.
-      return fetch(request)
+      return savedRscOrDocument(request, event)
     }
   }
 
@@ -477,37 +495,27 @@ async function handleRscRequest({ request, event }) {
     return cached
   }
 
-  if (offline) {
-    // Prefetch must not blank the open page. A real soft nav falls through to
-    // the saved document via the offline click / history bridge.
-    if (isRouterPrefetch(request)) {
-      return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
-    }
-    // The saved HTML is what opens the screen. An empty RSC body blanks Next.
-    event?.waitUntil?.(openCachedDocumentFromClient(request))
-    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
-  }
+  if (offline) return savedRscOrDocument(request, event)
 
   try {
-    const response = await fetchWithTimeout(request)
+    const response = await fetchWithTimeout(request, 2000)
     if (response.ok) {
       event?.waitUntil?.(Promise.all([putRsc(cache, request, response.clone()), cacheDocumentHtml(request)]))
-    }
-    return response
-  } catch {
-    try {
-      const response = await fetch(request)
-      if (response.ok) {
-        event?.waitUntil?.(Promise.all([putRsc(cache, request, response.clone()), cacheDocumentHtml(request)]))
-      }
       return response
-    } catch {
-      if (!isRouterPrefetch(request)) {
-        event?.waitUntil?.(openCachedDocumentFromClient(request))
-      }
-      return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
     }
+  } catch {
+    /* open the saved screen */
   }
+  return savedRscOrDocument(request, event)
+}
+
+/** An empty 204 is a successful payload and Next erases the open page. */
+function savedRscOrDocument(request, event) {
+  if (isRouterPrefetch(request)) {
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
+  }
+  event?.waitUntil?.(openCachedDocumentFromClient(request))
+  return new Response("", { status: 504, headers: { "Cache-Control": "no-store" } })
 }
 
 const serwist = new Serwist({
@@ -543,7 +551,7 @@ const serwist = new Serwist({
         cacheName: STATIC_CACHE,
         plugins: [
           new ExpirationPlugin({
-            maxEntries: 800,
+            maxEntries: 2000,
             maxAgeSeconds: 30 * 24 * 60 * 60,
           }),
         ],

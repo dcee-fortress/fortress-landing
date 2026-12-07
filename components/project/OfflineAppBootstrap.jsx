@@ -138,6 +138,15 @@ export default function OfflineAppBootstrap() {
   }, [])
 
   useEffect(() => {
+    // Keep the saved app and entries after the phone or PC is switched off.
+    // Without this, the browser may delete the offline copy to free space.
+    const storage = navigator.storage
+    if (!storage?.persist) return undefined
+    storage.persist().catch(() => {})
+    return undefined
+  }, [])
+
+  useEffect(() => {
     if (isCapacitorNative()) return undefined
     if (!("serviceWorker" in navigator)) return undefined
 
