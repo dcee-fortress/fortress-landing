@@ -50,6 +50,17 @@ import {
   BURGLAR_DEFAULTS,
 } from './planSession'
 import { DEFAULT_BOQ_PERCENTS } from './drawingSession'
+import { accountForSync } from '@/lib/fortressAccountShape'
+import {
+  deleteFortressAccount,
+  fetchFortressAccount,
+  forgetAccountToken,
+  loginFortressAccount,
+  readAccountToken,
+  registerFortressAccount,
+  rememberAccountToken,
+  saveFortressAccount,
+} from '@/lib/fortressAccountClient'
 
 const STORE_KEY = 'fortress-phone-app-phase1'
 const SESSION_KEY = 'fortress-session-phase1'
@@ -5813,6 +5824,8 @@ function App() {
   const [settingsView, setSettingsView] = useState('home')
   const [authForm, setAuthForm] = useState({ email: '', password: '' })
   const [authError, setAuthError] = useState('')
+  const [authBusy, setAuthBusy] = useState(false)
+  const [accountCloudReady, setAccountCloudReady] = useState(false)
   const [deleteAppId, setDeleteAppId] = useState('')
   const [deleteAppForm, setDeleteAppForm] = useState({ email: '', password: '' })
   const [deleteAppError, setDeleteAppError] = useState('')
@@ -5863,6 +5876,7 @@ function App() {
   const findCompanyRef = useRef(() => null)
   const savedAccountsRef = useRef('')
   const profileSaveRef = useRef('')
+  const cloudSyncRef = useRef('')
 
   useEffect(() => {
     setAccounts((previous) => withOwnerLogin(previous))
@@ -5924,6 +5938,56 @@ function App() {
       /* Photos stay on this session if the phone storage is full. */
     }
   }, [accounts, storageReady])
+
+  useEffect(() => {
+    if (!storageReady) return undefined
+    const token = readAccountToken(signedInId)
+    if (!signedInId || !token) {
+      setAccountCloudReady(true)
+      return undefined
+    }
+    let cancel = false
+    setAccountCloudReady(false)
+    fetchFortressAccount(token).then((result) => {
+      if (cancel) return
+      if (result.ok && result.account) {
+        cloudSyncRef.current = JSON.stringify(accountForSync(result.account))
+        setAccounts((previous) => {
+          const local = previous.find(
+            (account) =>
+              account.id === result.account.id ||
+              String(account.email || '').toLowerCase() === String(result.account.email || '').toLowerCase(),
+          )
+          const stored = { ...result.account, password: local?.password || '' }
+          const email = String(stored.email || '').toLowerCase()
+          const rest = previous.filter(
+            (account) => account.id !== stored.id && String(account.email || '').toLowerCase() !== email,
+          )
+          return withCompanyAccounts([...rest, stored])
+        })
+      }
+      setAccountCloudReady(true)
+    })
+    return () => {
+      cancel = true
+    }
+  }, [storageReady, signedInId])
+
+  useEffect(() => {
+    if (!storageReady || !accountCloudReady || !signedInId) return undefined
+    const account = accounts.find((item) => item.id === signedInId)
+    const token = readAccountToken(signedInId)
+    if (!account?.email || !token) return undefined
+    const payload = accountForSync(account)
+    const signature = JSON.stringify(payload)
+    if (!payload || signature === cloudSyncRef.current) return undefined
+    const timer = window.setTimeout(() => {
+      saveFortressAccount(payload, token).then((result) => {
+        if (result.ok) cloudSyncRef.current = signature
+      })
+    }, 700)
+    return () => window.clearTimeout(timer)
+  }, [accounts, signedInId, storageReady, accountCloudReady])
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined
@@ -6559,8 +6623,17 @@ function App() {
     pushPath(view && view !== 'home' ? `/settings/${view}` : '/settings')
   }
 
-  const handleCreateAccount = (event) => {
+  const keepLiveAccount = (previous, stored) => {
+    const email = String(stored.email || '').toLowerCase()
+    const rest = previous.filter(
+      (account) => account.id !== stored.id && String(account.email || '').toLowerCase() !== email,
+    )
+    return withCompanyAccounts([...rest, stored])
+  }
+
+  const handleCreateAccount = async (event) => {
     event.preventDefault()
+    if (authBusy) return
     const email = authForm.email.trim()
     const password = authForm.password
 
@@ -6574,33 +6647,50 @@ function App() {
     }
 
     const nextAccount = makeAccount(email, password, '', { withWebsite: false })
-    const nextAccounts = withCompanyAccounts([...accounts, nextAccount])
-    try {
-      const serialized = JSON.stringify(nextAccounts)
-      storage.setItem(STORE_KEY, serialized)
-      savedAccountsRef.current = serialized
-    } catch {
-      setAuthError('This phone could not save the account. Free some storage space, then try again.')
-      return
-    }
-    setAccounts(nextAccounts)
-    setSignedInId(nextAccount.id)
-    setActiveProfileId(nextAccount.websites[0]?.id || '')
-    setPendingSignup(null)
-    setAuthForm({ email: '', password: '' })
+    setAuthBusy(true)
     setAuthError('')
-    setMenuOpen(false)
-    setOverlay(null)
-    setSystemType('')
-    shopFlowRef.current = false
-    skipShopChoiceRef.current = false
-    cardBuyRef.current = false
-    fromHomeCardRef.current = false
-    setSettingsView('home')
-    setProfileTab('gallery')
-    setTab('profile')
-    setAppRoute({ kind: '', slug: '' })
-    pushPath('/profile')
+    try {
+      const result = await registerFortressAccount({ email, password, account: nextAccount })
+      if (!result.ok) {
+        setAuthError(result.error)
+        return
+      }
+      rememberAccountToken(result.account.id, result.token)
+      const stored = {
+        ...result.account,
+        password,
+        websites: result.account.websites || [],
+      }
+      cloudSyncRef.current = JSON.stringify(accountForSync(stored))
+      const nextAccounts = keepLiveAccount(accounts, stored)
+      try {
+        const serialized = JSON.stringify(nextAccounts)
+        storage.setItem(STORE_KEY, serialized)
+        savedAccountsRef.current = serialized
+      } catch {
+        /* The live database already has the account. This phone can sign in again. */
+      }
+      setAccounts(nextAccounts)
+      setSignedInId(stored.id)
+      setActiveProfileId(stored.websites[0]?.id || '')
+      setPendingSignup(null)
+      setAuthForm({ email: '', password: '' })
+      setAuthError('')
+      setMenuOpen(false)
+      setOverlay(null)
+      setSystemType('')
+      shopFlowRef.current = false
+      skipShopChoiceRef.current = false
+      cardBuyRef.current = false
+      fromHomeCardRef.current = false
+      setSettingsView('home')
+      setProfileTab('gallery')
+      setTab('profile')
+      setAppRoute({ kind: '', slug: '' })
+      pushPath('/profile')
+    } finally {
+      setAuthBusy(false)
+    }
   }
 
   const finishLogin = (account) => {
@@ -6627,8 +6717,9 @@ function App() {
     pushPath('/home')
   }
 
-  const handleLogin = (event) => {
+  const handleLogin = async (event) => {
     event.preventDefault()
+    if (authBusy) return
     const email = authForm.email.trim()
     const password = authForm.password
     if (!email || !password.trim()) {
@@ -6638,15 +6729,50 @@ function App() {
     const existing = accounts.find(
       (account) => String(account?.email || '').toLowerCase() === email.toLowerCase(),
     )
-    if (!existing || existing.password !== password) {
-      setAuthError('That email or password does not match an account.')
-      return
+    setAuthBusy(true)
+    setAuthError('')
+    try {
+      const result = await loginFortressAccount(email, password)
+      if (result.ok) {
+        rememberAccountToken(result.account.id, result.token)
+        const stored = {
+          ...result.account,
+          password,
+          websites: result.account.websites || [],
+        }
+        cloudSyncRef.current = JSON.stringify(accountForSync(stored))
+        setAccounts((previous) => keepLiveAccount(previous, stored))
+        finishLogin(stored)
+        return
+      }
+      if (result.code === 'unknown' && existing && existing.password === password) {
+        const uploaded = await registerFortressAccount({ email, password, account: existing })
+        if (uploaded.ok) {
+          rememberAccountToken(uploaded.account.id, uploaded.token)
+          const stored = {
+            ...uploaded.account,
+            password,
+            websites: uploaded.account.websites?.length ? uploaded.account.websites : existing.websites || [],
+          }
+          cloudSyncRef.current = JSON.stringify(accountForSync(stored))
+          setAccounts((previous) => keepLiveAccount(previous, stored))
+          finishLogin(stored)
+          return
+        }
+      }
+      if (result.code === 'offline' && existing && existing.password === password) {
+        finishLogin(existing)
+        return
+      }
+      setAuthError(result.error || 'That email or password does not match an account.')
+    } finally {
+      setAuthBusy(false)
     }
-    finishLogin(existing)
   }
 
-  const handleAddAccount = (event) => {
+  const handleAddAccount = async (event) => {
     event.preventDefault()
+    if (authBusy) return
     const email = authForm.email.trim()
     const password = authForm.password
 
@@ -6671,16 +6797,28 @@ function App() {
       ...makeAccount(email, password, '', { withWebsite: false }),
       linkedAccountIds: [signedInAccount.id],
     }
-    setAccounts((previous) =>
-      previous
-        .map((account) => {
+    setAuthBusy(true)
+    setAuthError('')
+    try {
+      const result = await registerFortressAccount({ email, password, account: nextAccount })
+      if (!result.ok) {
+        setAuthError(result.error)
+        return
+      }
+      rememberAccountToken(result.account.id, result.token)
+      const stored = { ...result.account, password, websites: result.account.websites || [] }
+      setAccounts((previous) =>
+        keepLiveAccount(previous, stored).map((account) => {
           if (account.id !== signedInAccount.id) return account
           const linked = new Set(account.linkedAccountIds || [])
-          linked.add(nextAccount.id)
+          linked.add(stored.id)
           return { ...account, linkedAccountIds: [...linked] }
-        })
-        .concat(nextAccount),
-    )
+        }),
+      )
+    } finally {
+      setAuthBusy(false)
+    }
+    if (!readAccountToken(nextAccount.id)) return
     setAuthForm({ email: '', password: '' })
     setAuthError('')
     setMenuOpen(false)
@@ -6808,7 +6946,7 @@ function App() {
     }, 900)
   }
 
-  const createGeneratedWebsite = (event) => {
+  const createGeneratedWebsite = async (event) => {
     event.preventDefault()
     const name = websiteName.trim()
     const type = SYSTEM_TYPES.find((item) => item.id === systemType) || SYSTEM_TYPES[1]
@@ -6875,8 +7013,24 @@ function App() {
         ...makeAccount(pendingSignup.email, pendingSignup.password, '', { withWebsite: false }),
         websites: [site],
       }
-      setAccounts((previous) => [...previous, nextAccount])
-      setSignedInId(nextAccount.id)
+      const result = await registerFortressAccount({
+        email: pendingSignup.email,
+        password: pendingSignup.password,
+        account: nextAccount,
+      })
+      if (!result.ok) {
+        setPaymentNote(result.error)
+        return
+      }
+      rememberAccountToken(result.account.id, result.token)
+      const stored = {
+        ...result.account,
+        password: pendingSignup.password,
+        websites: result.account.websites?.length ? result.account.websites : [site],
+      }
+      cloudSyncRef.current = JSON.stringify(accountForSync(stored))
+      setAccounts((previous) => keepLiveAccount(previous, stored))
+      setSignedInId(stored.id)
       setActiveProfileId(site.id)
       setPendingSignup(null)
     } else if (signedInAccount) {
@@ -6917,6 +7071,9 @@ function App() {
     if (!signedInAccount) return
     if (!confirmDeleteTwice(`${signedInAccount.email} and the websites on this account`)) return
     const removedId = signedInAccount.id
+    const token = readAccountToken(removedId)
+    forgetAccountToken(removedId)
+    if (token) void deleteFortressAccount(token)
     setAccounts((previous) => previous.filter((account) => account.id !== removedId))
     setSignedInId('')
     setActiveProfileId('')
@@ -7979,8 +8136,8 @@ function App() {
                   required
                 />
                 {authError && <p className="form-error">{authError}</p>}
-                <button type="submit" className="primary-button">
-                  Login
+                <button type="submit" className="primary-button" disabled={authBusy}>
+                  {authBusy ? 'Signing in…' : 'Login'}
                 </button>
               </form>
               <button
@@ -8499,7 +8656,9 @@ function App() {
               </button>
               <form className="create-account-form" onSubmit={handleCreateAccount}>
                 <h3>Create account</h3>
-                <p className="shop-copy">Enter your login credentials.</p>
+                <p className="shop-copy">
+                  Enter your login credentials. The account is saved in the live Fortress database, so you can sign in on any phone.
+                </p>
                 <input
                   type="email"
                   placeholder="Email"
@@ -8515,8 +8674,8 @@ function App() {
                   required
                 />
                 {authError && <p className="form-error">{authError}</p>}
-                <button type="submit" className="primary-button">
-                  Create account
+                <button type="submit" className="primary-button" disabled={authBusy}>
+                  {authBusy ? 'Saving account…' : 'Create account'}
                 </button>
               </form>
             </section>
@@ -8547,8 +8706,8 @@ function App() {
                   required
                 />
                 {authError && <p className="form-error">{authError}</p>}
-                <button type="submit" className="primary-button">
-                  Create account
+                <button type="submit" className="primary-button" disabled={authBusy}>
+                  {authBusy ? 'Saving account…' : 'Create account'}
                 </button>
               </form>
             </section>
