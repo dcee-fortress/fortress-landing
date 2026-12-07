@@ -3468,7 +3468,12 @@
   gap: 8px;
 }
 
-.fab-recent button {
+.fab-recent-item {
+  display: grid;
+  gap: 4px;
+}
+
+.fab-recent-open {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 2px 12px;
@@ -3479,6 +3484,17 @@
   background: #fff;
   padding: 14px 16px;
   color: inherit;
+}
+
+.fab-quote-delete {
+  justify-self: start;
+  border: 1px solid #9b3b2f;
+  border-radius: 999px;
+  background: #fff;
+  color: #9b3b2f;
+  font-weight: 700;
+  padding: 6px 12px;
+  margin: 0 0 8px 12px;
 }
 
 .fab-recent small {

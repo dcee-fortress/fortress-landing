@@ -50,6 +50,7 @@ import {
   BURGLAR_DEFAULTS,
 } from './planSession'
 import { DEFAULT_BOQ_PERCENTS } from './drawingSession'
+import { loadFabProjects, saveFabProjects } from './fabProjects'
 import { accountForSync } from '@/lib/fortressAccountShape'
 import {
   deleteFortressAccount,
@@ -988,7 +989,6 @@ const FAB_MIDDLE_VERTICALS = 3
 const FAB_SHEET_WIDTH = 0.9
 const FAB_HALF_SHEET_H = 1.0
 const FAB_QUOTES_KEY = 'fortress-fab-quotes-v1'
-const FAB_PROJECTS_KEY = 'fortress-fab-projects-v1'
 const FAB_DRAWING_TEMPLATES_KEY = 'fortress-fab-drawing-templates-v1'
 const FAB_STEEL_WASTE = 1.1
 
@@ -1893,24 +1893,6 @@ const loadFabQuotes = () => {
     return Array.isArray(rows) ? rows : []
   } catch {
     return []
-  }
-}
-
-const loadFabProjects = () => {
-  if (typeof window === 'undefined') return []
-  try {
-    const rows = JSON.parse(storage.getItem(FAB_PROJECTS_KEY) || '[]')
-    return Array.isArray(rows) ? rows : []
-  } catch {
-    return []
-  }
-}
-
-const saveFabProjects = (rows) => {
-  try {
-    storage.setItem(FAB_PROJECTS_KEY, JSON.stringify(rows))
-  } catch {
-    /* ignore */
   }
 }
 
@@ -3106,6 +3088,7 @@ function FabricationCalculator({
   canHistoryForward = false,
   onHistoryBack,
   onHistoryForward,
+  accountId = '',
 }) {
   const initial = calcStateFromPanel(routePanel)
   const [view, setView] = useState(initial.view)
@@ -3117,7 +3100,7 @@ function FabricationCalculator({
   const [menuOpen, setMenuOpen] = useState(false)
   const [note, setNote] = useState('')
   const [priceForm, setPriceForm] = useState(() => ({ ...emptyFabPricing(), ...(pricing || {}) }))
-  const [projects, setProjects] = useState(() => loadFabProjects())
+  const [projects, setProjects] = useState(() => loadFabProjects(accountId))
   const [project, setProject] = useState(() => emptyProject())
   const [drawingViewer, setDrawingViewer] = useState(null)
   const [drawingNote, setDrawingNote] = useState('')
@@ -3153,6 +3136,10 @@ function FabricationCalculator({
       confirmNotes: proj.confirmNotes || '',
       rcStoreys: proj.rcStoreys,
     })
+
+  useEffect(() => {
+    setProjects(loadFabProjects(accountId))
+  }, [accountId])
 
   useEffect(() => {
     const syncOnline = () => setOnline(readOnline())
@@ -3257,8 +3244,15 @@ function FabricationCalculator({
   }
 
   const persistProjects = (rows) => {
-    setProjects(rows)
-    saveFabProjects(rows)
+    const stamped = saveFabProjects(rows, accountId)
+    setProjects(stamped)
+  }
+
+  const deleteSavedProject = (item) => {
+    if (!item?.id) return
+    if (!confirmDeleteTwice(item.name || 'this quotation')) return
+    persistProjects(projects.filter((row) => row.id !== item.id))
+    if (project.id === item.id) setProject(emptyProject())
   }
 
   const saveCurrentProject = (finalQuote) => {
@@ -4227,14 +4221,19 @@ function FabricationCalculator({
             {projects.length ? (
               <div className="fab-recent">
                 {projects.map((item) => (
-                  <button key={item.id} type="button" onClick={() => openProject(item)}>
-                    <strong>{item.name || 'Project'}</strong>
-                    <small>
-                      {item.client ? `${item.client} · ` : ''}
-                      {jobTypeLabel(item.jobType, item.drawingType)}
-                    </small>
-                    <span>{formatPrice(item.quoteTotal)}</span>
-                  </button>
+                  <article key={item.id} className="fab-recent-item">
+                    <button type="button" className="fab-recent-open" onClick={() => openProject(item)}>
+                      <strong>{item.name || 'Project'}</strong>
+                      <small>
+                        {item.client ? `${item.client} · ` : ''}
+                        {jobTypeLabel(item.jobType, item.drawingType)}
+                      </small>
+                      <span>{formatPrice(item.quoteTotal)}</span>
+                    </button>
+                    <button type="button" className="fab-quote-delete" onClick={() => deleteSavedProject(item)}>
+                      Delete quotation
+                    </button>
+                  </article>
                 ))}
               </div>
             ) : (
@@ -5576,6 +5575,9 @@ function FabricationCalculator({
                       ) : (
                         <span className="fab-note">No quotation PDF yet</span>
                       )}
+                      <button type="button" className="fab-quote-delete" onClick={() => deleteSavedProject(item)}>
+                        Delete quotation
+                      </button>
                       {item.drawing ? (
                         <button
                           type="button"
@@ -7424,6 +7426,8 @@ function App() {
     pushPath(pathFromNav({ tab, settingsView, overlay: null }))
   }
 
+  const fabricationAccountId = () => signedInAccount?.id || ''
+
   const leavePublished = () => {
     if (typeof window !== 'undefined' && /^\/site\/[^/]+/i.test(window.location.pathname || '')) {
       window.location.assign('/#/home')
@@ -7933,6 +7937,7 @@ function App() {
     }
     return (
       <FabricationCalculator
+        accountId={fabricationAccountId(calcSite)}
         site={calcSite}
         draft={drawingDraft}
         onChange={setDrawingDraft}
@@ -8423,6 +8428,7 @@ function App() {
                       {ceoActiveSite.systemType === 'fabrication' ? (
                         fabAccessActive(ceoActiveSite) ? (
                         <FabricationCalculator
+                          accountId={fabricationAccountId(ceoActiveSite)}
                           site={ceoActiveSite}
                           draft={drawingDraft}
                           onChange={setDrawingDraft}
@@ -8477,6 +8483,7 @@ function App() {
                     </div>
                   ) : (
                     <CeoProjectsOverview
+                      accountId={signedInAccount?.id || ''}
                       sites={privateSystems.length ? privateSystems : currentProfile ? [currentProfile] : []}
                       activeSite={ceoActiveSite}
                       onSelectSite={(selected) => {

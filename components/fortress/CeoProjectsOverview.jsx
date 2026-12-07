@@ -7,19 +7,7 @@ import {
   subdomainLabelFor,
 } from './fortressMetadata'
 import { fetchLiveChadcombeOverview } from './liveChadcombe'
-import { storage } from './storage'
-
-const FAB_PROJECTS_KEY = 'fortress-fab-projects-v1'
-
-const loadRecentFabProjects = () => {
-  if (typeof window === 'undefined') return []
-  try {
-    const rows = JSON.parse(storage.getItem(FAB_PROJECTS_KEY) || '[]')
-    return Array.isArray(rows) ? rows : []
-  } catch {
-    return []
-  }
-}
+import { loadFabProjects, saveFabProjects } from './fabProjects'
 
 const money = (value) =>
   `$${Number(value || 0).toLocaleString('en-US', {
@@ -60,6 +48,7 @@ function CommandBar({ sites, targetSite, onSelectSite, onViewWebsite }) {
 }
 
 export default function CeoProjectsOverview({
+  accountId = '',
   sites = [],
   activeSite = null,
   onSelectSite,
@@ -130,7 +119,18 @@ export default function CeoProjectsOverview({
   }
 
   if (targetSite.systemType === 'fabrication') {
-    const recentProjects = loadRecentFabProjects()
+    const recentProjects = loadFabProjects(accountId)
+    const deleteProject = (item) => {
+      if (!item?.id || typeof window === 'undefined') return
+      const label = item.name || 'this quotation'
+      if (!window.confirm(`Delete ${label}?`)) return
+      if (!window.confirm(`Please confirm again. Delete ${label} permanently?`)) return
+      saveFabProjects(
+        recentProjects.filter((row) => row.id !== item.id),
+        accountId,
+      )
+      setTick((value) => value + 1)
+    }
     return (
       <div className="ceo-overview-panel">
         <CommandBar
@@ -153,11 +153,16 @@ export default function CeoProjectsOverview({
           {recentProjects.length ? (
             <div className="fab-recent">
               {recentProjects.map((item) => (
-                <button key={item.id} type="button" onClick={() => onOpenProject?.(item)}>
-                  <strong>{item.name || 'Project'}</strong>
-                  <small>{item.client || 'No client yet'}</small>
-                  <span>{money(item.quoteTotal)}</span>
-                </button>
+                <article key={item.id} className="fab-recent-item">
+                  <button type="button" className="fab-recent-open" onClick={() => onOpenProject?.(item)}>
+                    <strong>{item.name || 'Project'}</strong>
+                    <small>{item.client || 'No client yet'}</small>
+                    <span>{money(item.quoteTotal)}</span>
+                  </button>
+                  <button type="button" className="fab-quote-delete" onClick={() => deleteProject(item)}>
+                    Delete quotation
+                  </button>
+                </article>
               ))}
             </div>
           ) : (
