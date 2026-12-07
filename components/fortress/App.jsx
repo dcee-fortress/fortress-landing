@@ -708,10 +708,18 @@ const formatPrice = (price) =>
 const TRIAL_DAYS = 14
 const TRIAL_MS = TRIAL_DAYS * 86400000
 
+/** Fabrication sites stay open. Older phones sometimes saved the type only as a label or plan. */
+const isFabricationSite = (site) => {
+  if (!site) return false
+  const kind = String(site.systemType || '').toLowerCase()
+  const label = String(site.type || '').toLowerCase()
+  return kind === 'fabrication' || label === 'fabrication' || Boolean(site.fabPlan)
+}
+
 const siteTrialEnded = (site) => {
   if (!site || site.catalogId) return false
   // Fabrication stays open after the 14 day trial until the $100/month tier is restored.
-  if (FAB_SUBSCRIPTION_TIER_HIDDEN && site.systemType === 'fabrication') return false
+  if (FAB_SUBSCRIPTION_TIER_HIDDEN && isFabricationSite(site)) return false
   if (site.billingStatus === 'paused') return true
   if (site.billingStatus !== 'trial') return false
   return Number(site.trialUntil) > 0 && Date.now() > Number(site.trialUntil)
@@ -1373,7 +1381,7 @@ const withCompanyAccounts = (list) => {
   return accounts.map((account) => ({
     ...account,
     websites: (account.websites || []).map((site) => {
-      if (site?.systemType !== 'fabrication') return site
+      if (!isFabricationSite(site)) return site
       const paidUntil = Number(site.paidUntil) > Date.now() ? site.paidUntil : openUntil
       if (site.billingStatus === 'paid' && site.paidUntil === paidUntil) return site
       return { ...site, billingStatus: 'paid', fabPlan: site.fabPlan || 'month', paidUntil }
@@ -1475,7 +1483,9 @@ const parseHashPath = (path, findCompany) => {
 
 const uniqueSlug = (name, accounts) => {
   const base = slugify(name)
-  const taken = new Set(accounts.flatMap((account) => account.websites.map((site) => site.slug).filter(Boolean)))
+  const taken = new Set(
+    accounts.flatMap((account) => (account.websites || []).map((site) => site?.slug).filter(Boolean)),
+  )
   if (!taken.has(base)) return base
   let count = 2
   while (taken.has(`${base}-${count}`)) count += 1
@@ -6068,7 +6078,7 @@ function App() {
       (account.websites || []).some(
         (site) =>
           !site.catalogId &&
-          site.systemType !== 'fabrication' &&
+          !isFabricationSite(site) &&
           site.billingStatus === 'trial' &&
           Number(site.trialUntil) > 0 &&
           now > Number(site.trialUntil),
@@ -6079,7 +6089,7 @@ function App() {
       previous.map((account) => {
         let siteChanged = false
         const websites = (account.websites || []).map((site) => {
-          if (site.catalogId || site.systemType === 'fabrication' || site.billingStatus !== 'trial') return site
+          if (site.catalogId || isFabricationSite(site) || site.billingStatus !== 'trial') return site
           if (!(Number(site.trialUntil) > 0) || now <= Number(site.trialUntil)) return site
           siteChanged = true
           return { ...site, billingStatus: 'paused' }
@@ -6558,13 +6568,22 @@ function App() {
       setAuthError('Enter your email and password.')
       return
     }
-    if (accounts.some((account) => account.email.toLowerCase() === email.toLowerCase())) {
+    if (accounts.some((account) => String(account?.email || '').toLowerCase() === email.toLowerCase())) {
       setAuthError('An account with that email already exists. Use Login.')
       return
     }
 
     const nextAccount = makeAccount(email, password, '', { withWebsite: false })
-    setAccounts((previous) => [...previous, nextAccount])
+    const nextAccounts = withCompanyAccounts([...accounts, nextAccount])
+    try {
+      const serialized = JSON.stringify(nextAccounts)
+      storage.setItem(STORE_KEY, serialized)
+      savedAccountsRef.current = serialized
+    } catch {
+      setAuthError('This phone could not save the account. Free some storage space, then try again.')
+      return
+    }
+    setAccounts(nextAccounts)
     setSignedInId(nextAccount.id)
     setActiveProfileId(nextAccount.websites[0]?.id || '')
     setPendingSignup(null)
@@ -6616,7 +6635,9 @@ function App() {
       setAuthError('Enter your email and password.')
       return
     }
-    const existing = accounts.find((account) => account.email.toLowerCase() === email.toLowerCase())
+    const existing = accounts.find(
+      (account) => String(account?.email || '').toLowerCase() === email.toLowerCase(),
+    )
     if (!existing || existing.password !== password) {
       setAuthError('That email or password does not match an account.')
       return
@@ -6637,11 +6658,11 @@ function App() {
       setAuthError('Enter the email and password.')
       return
     }
-    if (email.toLowerCase() === signedInAccount.email.toLowerCase()) {
+    if (email.toLowerCase() === String(signedInAccount.email || '').toLowerCase()) {
       setAuthError('That is already this account.')
       return
     }
-    if (accounts.some((account) => account.email.toLowerCase() === email.toLowerCase())) {
+    if (accounts.some((account) => String(account?.email || '').toLowerCase() === email.toLowerCase())) {
       setAuthError('That email is already used. Enter a new email to create an account.')
       return
     }
@@ -6795,7 +6816,8 @@ function App() {
     if (!signedInAccount && !pendingSignup) return
 
     const isFabrication = type.id === 'fabrication'
-    const isTrial = purchaseMode === 'trial'
+    const fabricationOpen = isFabrication && FAB_SUBSCRIPTION_TIER_HIDDEN
+    const isTrial = !fabricationOpen && purchaseMode === 'trial'
     const plan = FAB_PLANS.find((item) => item.id === fabPlan) || FAB_PLANS[0]
     const slides = type.id === 'construction' || type.id === 'manufacturing' ? type.slides : []
     const [first, ...rest] = slides
@@ -6834,8 +6856,14 @@ function App() {
       brandName: name,
       cssName: slugify(name).replace(/-/g, ''),
       fabPlan: isFabrication ? plan.id : '',
-      paidUntil: isTrial ? 0 : isFabrication ? Date.now() + plan.days * 86400000 : 0,
-      billingStatus: isTrial ? 'trial' : '',
+      paidUntil: fabricationOpen
+        ? Date.now() + 365 * 24 * 60 * 60 * 1000
+        : isTrial
+          ? 0
+          : isFabrication
+            ? Date.now() + plan.days * 86400000
+            : 0,
+      billingStatus: fabricationOpen ? 'paid' : isTrial ? 'trial' : '',
       trialUntil: isTrial ? Date.now() + TRIAL_MS : 0,
       domain: slug,
       drawings: [],
@@ -7474,6 +7502,10 @@ function App() {
 
   const subscribeToReactivate = (site) => {
     if (!site) return
+    if (FAB_SUBSCRIPTION_TIER_HIDDEN && isFabricationSite(site)) {
+      openGeneratedSite(site)
+      return
+    }
     setPurchaseMode('reactivate')
     setReactivateSiteId(site.id)
     setSystemType(site.systemType || 'construction')
@@ -8734,9 +8766,11 @@ function App() {
                   Continue to EcoCash
                 </button>
               ) : null}
-              <button type="button" className="trial-button" onClick={startFreeTrial}>
-                Start 14 day free trial
-              </button>
+              {!(FAB_SUBSCRIPTION_TIER_HIDDEN && chosenSystem.id === 'fabrication') ? (
+                <button type="button" className="trial-button" onClick={startFreeTrial}>
+                  Start 14 day free trial
+                </button>
+              ) : null}
             </section>
           )}
 
