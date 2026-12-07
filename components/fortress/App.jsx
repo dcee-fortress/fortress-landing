@@ -5927,7 +5927,7 @@ function App() {
 
   useEffect(() => {
     setProfileWebsitePreview(false)
-  }, [activeProfileId, profileTab])
+  }, [activeProfileId])
 
   useEffect(() => {
     if (!storageReady || typeof window === 'undefined') return
@@ -8375,7 +8375,11 @@ function App() {
                   role="tab"
                   aria-selected={profileTab === 'dash'}
                   className={profileTab === 'dash' ? 'ig-tab active' : 'ig-tab'}
-                  onClick={() => setProfileTab('dash')}
+                  onClick={() => {
+                    setFabLaunchProject(null)
+                    setProfileTab('dash')
+                    setProfileWebsitePreview(true)
+                  }}
                   aria-label="CEO dashboards"
                 >
                   <IconCompanyTab />
