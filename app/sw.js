@@ -2,9 +2,9 @@ import { defaultCache } from "@serwist/next/worker"
 import { Serwist, CacheFirst, ExpirationPlugin } from "serwist"
 import { appHomeForHost, isRodcroftHost, RODCROFT_PROJECT_PATH } from "../lib/hostApps.js"
 
-const PAGE_CACHE = "rodcroft-pages-v23"
-const STATIC_CACHE = "rodcroft-static-v23"
-const RSC_CACHE = "rodcroft-rsc-v23"
+const PAGE_CACHE = "rodcroft-pages-v24"
+const STATIC_CACHE = "rodcroft-static-v24"
+const RSC_CACHE = "rodcroft-rsc-v24"
 
 function hostName(hostname) {
   return String(hostname || "")
@@ -99,6 +99,9 @@ const LEGACY_CACHES = [
   "rodcroft-pages-v22",
   "rodcroft-static-v22",
   "rodcroft-rsc-v22",
+  "rodcroft-pages-v23",
+  "rodcroft-static-v23",
+  "rodcroft-rsc-v23",
 ]
 
 function isRscRequest(request) {
@@ -458,54 +461,27 @@ async function openCachedDocumentFromClient(request) {
 async function handleRscRequest({ request, event }) {
   const offline = isDeviceOffline()
   const cache = await caches.open(RSC_CACHE)
-  const fuelSchedule = isFuelScheduleRsc(request)
-  const cached = await matchRsc(cache, request)
 
-  // Fuel schedule: always prefer live RSC when online so the daily list mounts.
-  if (!offline && fuelSchedule) {
-    try {
-      const response = await fetch(request)
-      if (response.ok) {
-        event?.waitUntil?.(Promise.all([putRsc(cache, request, response.clone()), cacheDocumentHtml(request)]))
-        return response
-      }
-      if (cached) return cached
-      return savedRscOrDocument(request, event)
-    } catch {
-      if (cached) return cached
-      return savedRscOrDocument(request, event)
-    }
+  if (offline) {
+    const cached = await matchRsc(cache, request)
+    if (cached) return cached
+    return savedRscOrDocument(request, event)
   }
 
-  if (cached) {
-    if (!offline) {
-      event?.waitUntil?.(
-        (async () => {
-          try {
-            const response = await fetch(request)
-            if (response.ok) {
-              await Promise.all([putRsc(cache, request, response.clone()), cacheDocumentHtml(request)])
-            }
-          } catch {
-            /* keep stale */
-          }
-        })()
-      )
-    }
-    return cached
-  }
-
-  if (offline) return savedRscOrDocument(request, event)
-
+  // Online: open the live screen. The saved copy is only the fallback when the
+  // network does not answer, so a published update is what the user sees.
   try {
-    const response = await fetchWithTimeout(request, 2000)
+    const response = await fetchWithTimeout(request, isFuelScheduleRsc(request) ? 8000 : 2500)
     if (response.ok) {
       event?.waitUntil?.(Promise.all([putRsc(cache, request, response.clone()), cacheDocumentHtml(request)]))
       return response
     }
   } catch {
-    /* open the saved screen */
+    /* use the saved screen */
   }
+
+  const cached = await matchRsc(cache, request)
+  if (cached) return cached
   return savedRscOrDocument(request, event)
 }
 

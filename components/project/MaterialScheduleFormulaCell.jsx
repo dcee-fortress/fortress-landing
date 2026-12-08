@@ -266,12 +266,8 @@ export default function MaterialScheduleFormulaCell({
       } else if (!numeric) {
         refreshEntrySuggestions(text, event.currentTarget)
       }
-      window.clearTimeout(emitTimerRef.current)
-      emitTimerRef.current = window.setTimeout(() => {
-        const latest = draftRef.current
-        persistDraft(latest)
-        onLiveChange?.(latest)
-      }, 40)
+      // The figure stays in this field. The table is saved when the cell is left,
+      // so a big template does not rebuild while the user is still typing.
     },
     onBlur: () => {
       window.clearTimeout(emitTimerRef.current)
