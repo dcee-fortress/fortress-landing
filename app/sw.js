@@ -378,22 +378,24 @@ async function handleNavigationRequest({ request, event }) {
     event?.waitUntil?.(putPageCache(pathKey, new URL(pathKey, url.origin).href, response.clone()))
   }
 
+  // A cold Rodcroft page can take longer than a couple of seconds. Aborting early
+  // and then finding an empty cache is why a click never opened the page.
   try {
-    const response = await fetchWithTimeout(request, 2000)
-    if (response?.ok) {
-      store(response)
+    const response = await fetchWithTimeout(request, 12000)
+    if (response) {
+      if (response.ok) store(response)
       return response
     }
   } catch {
-    /* no connection */
+    /* no connection yet */
   }
 
   if (await matchCachedPage(pathKey)) return savedDocument(request)
 
   try {
-    const response = await fetchWithTimeout(request, 8000)
-    if (response?.ok) {
-      store(response)
+    const response = await fetchWithTimeout(request, 12000)
+    if (response) {
+      if (response.ok) store(response)
       return response
     }
   } catch {
@@ -474,20 +476,34 @@ async function handleRscRequest({ request, event }) {
     return savedRscOrDocument(request, event)
   }
 
-  // Online: open the live screen. The saved copy is only the fallback when the
-  // network does not answer, so a published update is what the user sees.
+  // Online: wait for the live screen. A short timeout plus an empty cache
+  // returned a blank 504, and the page never opened.
   try {
-    const response = await fetchWithTimeout(request, isFuelScheduleRsc(request) ? 8000 : 2500)
-    if (response.ok) {
-      event?.waitUntil?.(Promise.all([putRsc(cache, request, response.clone()), cacheDocumentHtml(request)]))
+    const response = await fetchWithTimeout(request, 12000)
+    if (response) {
+      if (response.ok) {
+        event?.waitUntil?.(Promise.all([putRsc(cache, request, response.clone()), cacheDocumentHtml(request)]))
+      }
       return response
     }
   } catch {
-    /* use the saved screen */
+    /* try the saved screen, then the network once more */
   }
 
   const cached = await matchRsc(cache, request)
   if (cached) return cached
+
+  try {
+    const response = await fetchWithTimeout(request, 12000)
+    if (response) {
+      if (response.ok) {
+        event?.waitUntil?.(Promise.all([putRsc(cache, request, response.clone()), cacheDocumentHtml(request)]))
+      }
+      return response
+    }
+  } catch {
+    /* offline fallback below */
+  }
   return savedRscOrDocument(request, event)
 }
 
