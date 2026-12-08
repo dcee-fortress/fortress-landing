@@ -1,23 +1,11 @@
 "use client"
 
 import Link from "next/link"
-import {
-  getCeoDashboardsHref,
-  getCeoFuelHref,
-  getCeoMaterialsOverviewHref,
-  getCeoWorkersHref,
-  getMaterialRegisterHref,
-  getMaterialSiteProjectHref,
-} from "@/lib/projectRoutes"
+import { getCeoDashboardsHref, getCeoProjectStatusHref } from "@/lib/projectRoutes"
 
 const ITEMS = [
   { key: "valuations", label: "Project to date valuations", href: getCeoDashboardsHref },
-  { key: "materials", label: "Material analysis", href: getCeoMaterialsOverviewHref },
-  { key: "planned", label: "Material planned", href: (projectId) => getMaterialRegisterHref(projectId, "request") },
-  { key: "received", label: "Material received", href: (projectId) => getMaterialRegisterHref(projectId, "received") },
-  { key: "on-site", label: "Material on site", href: getMaterialSiteProjectHref },
-  { key: "workers", label: "Workers on site", href: getCeoWorkersHref },
-  { key: "fuel", label: "Fuel consumed", href: getCeoFuelHref },
+  { key: "status", label: "Project to date status", href: getCeoProjectStatusHref },
 ]
 
 export default function SiteControlNav({ projectId, active }) {
