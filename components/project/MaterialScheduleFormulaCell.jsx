@@ -41,12 +41,12 @@ export default function MaterialScheduleFormulaCell({
   isSelected = false,
   columnLabel = "",
   suggest = null,
-  /** When true, idle/single-click shows the answer; double-click reveals the formula. */
-  revealFormulaOnDoubleClick = false,
 }) {
   const inputRef = useRef(null)
   const focusedRef = useRef(false)
   const formulaEditRef = useRef(false)
+  const dirtyRef = useRef(false)
+  const emitTimerRef = useRef(0)
   const draftRef = useRef("")
   const lastEmittedRef = useRef("")
   const source = formulaValue || String(rawValue ?? "")
@@ -111,30 +111,13 @@ export default function MaterialScheduleFormulaCell({
 
   useEffect(() => {
     if (!inputRef.current) return
-    // Keep the field in sync when rows change from outside (Undo, paste, replace).
-    if (focusedRef.current && formulaEditRef.current) {
-      const loose = (value) => String(value ?? "").trim().replace(/%/g, "")
-      // Ignore echoes of what this cell just saved (e.g. percent strip).
-      if (
-        source === draftRef.current ||
-        source === lastEmittedRef.current ||
-        loose(source) === loose(draftRef.current) ||
-        loose(source) === loose(lastEmittedRef.current)
-      ) {
-        return
-      }
-      draftRef.current = source
-      lastEmittedRef.current = source
-      setDraft(source)
-      inputRef.current.value = source || idleValue
-      fitWrappedHeight()
-      return
-    }
-    if (!focusedRef.current) {
-      inputRef.current.value = idleValue
-    }
+    // While the user is typing, the field already shows their figures. Do not write over them.
+    if (focusedRef.current) return
+    inputRef.current.value = idleValue
     fitWrappedHeight()
   }, [idleValue, source])
+
+  useEffect(() => () => window.clearTimeout(emitTimerRef.current), [])
 
   const showFormatted = (value) => {
     if (!inputRef.current) return
@@ -255,45 +238,52 @@ export default function MaterialScheduleFormulaCell({
   const fieldHandlers = {
     onFocus: (event) => {
       focusedRef.current = true
+      formulaEditRef.current = false
+      dirtyRef.current = false
       onSelect?.()
-      // A click shows the formula that produced the answer, ready to edit.
-      formulaEditRef.current = true
+      // One click shows the amount. Typing a figure replaces it immediately.
       draftRef.current = sourceRef.current
-      setDraft(sourceRef.current)
-      event.target.value = sourceRef.current
-      setDismissed(false)
-      setActiveIndex(0)
-      setMenuRect(event.currentTarget.getBoundingClientRect())
-      setMenuOpen(isFormula(sourceRef.current) || sourceRef.current === "=")
-      refreshEntrySuggestions(sourceRef.current, event.currentTarget)
-      onLiveChange?.(sourceRef.current)
-      fitWrappedHeight()
+      event.target.value = idleValue
+      if (numeric && typeof event.target.select === "function") event.target.select()
+      setMenuOpen(false)
+      onLiveChange?.(null)
     },
     onDoubleClick: (event) => {
-      if (!revealFormulaOnDoubleClick) return
       event.preventDefault()
+      dirtyRef.current = false
       enterFormulaEdit(event)
     },
     onChange: (event) => {
       const text = event.target.value
-      if (revealFormulaOnDoubleClick && !formulaEditRef.current && text.trim().startsWith("=")) {
-        formulaEditRef.current = true
-      }
+      dirtyRef.current = true
+      formulaEditRef.current = true
       draftRef.current = text
-      setDraft(text)
-      setDismissed(false)
-      setActiveIndex(0)
-      setMenuRect(event.currentTarget.getBoundingClientRect())
-      setMenuOpen(text.trim().startsWith("="))
-      refreshEntrySuggestions(text, event.currentTarget)
-      onLiveChange?.(text)
-      persistDraft(text)
-      fitWrappedHeight()
+      if (text.trim().startsWith("=")) {
+        setDismissed(false)
+        setActiveIndex(0)
+        setMenuRect(event.currentTarget.getBoundingClientRect())
+        setMenuOpen(true)
+      } else if (!numeric) {
+        refreshEntrySuggestions(text, event.currentTarget)
+      }
+      window.clearTimeout(emitTimerRef.current)
+      emitTimerRef.current = window.setTimeout(() => {
+        const latest = draftRef.current
+        persistDraft(latest)
+        onLiveChange?.(latest)
+      }, 40)
     },
     onBlur: () => {
+      window.clearTimeout(emitTimerRef.current)
       focusedRef.current = false
       formulaEditRef.current = false
       entrySuggestions.close()
+      if (!dirtyRef.current) {
+        onLiveChange?.(null)
+        showFormatted(sourceRef.current)
+        setMenuOpen(false)
+        return
+      }
       const { value, formula } = commitFormulaInput(draftRef.current, numeric)
       const nextSource = formula || String(value ?? "")
       const currentSource = formulaValue || String(rawValue ?? "")
@@ -351,10 +341,9 @@ export default function MaterialScheduleFormulaCell({
       }
       if (event.key === "Escape") {
         event.preventDefault()
+        dirtyRef.current = false
         draftRef.current = sourceRef.current
-        setDraft(sourceRef.current)
-        event.currentTarget.value = revealFormulaOnDoubleClick ? idleValue : sourceRef.current
-        if (!revealFormulaOnDoubleClick) persistDraft(sourceRef.current)
+        event.currentTarget.value = idleValue
         event.currentTarget.blur()
       }
     },
