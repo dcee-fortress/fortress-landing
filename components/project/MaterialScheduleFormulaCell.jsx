@@ -41,6 +41,7 @@ export default function MaterialScheduleFormulaCell({
   isSelected = false,
   columnLabel = "",
   suggest = null,
+  showFormulaOnFocus = false,
 }) {
   const inputRef = useRef(null)
   const focusedRef = useRef(false)
@@ -49,6 +50,7 @@ export default function MaterialScheduleFormulaCell({
   const emitTimerRef = useRef(0)
   const draftRef = useRef("")
   const lastEmittedRef = useRef("")
+  const selectOnRevealRef = useRef(false)
   const source = formulaValue || String(rawValue ?? "")
   const sourceRef = useRef(source)
   const [draft, setDraft] = useState(source)
@@ -144,6 +146,9 @@ export default function MaterialScheduleFormulaCell({
 
   useLayoutEffect(() => {
     fitWrappedHeight()
+    if (!selectOnRevealRef.current || !inputRef.current) return
+    selectOnRevealRef.current = false
+    if (typeof inputRef.current.select === "function") inputRef.current.select()
   }, [display])
 
   useEffect(() => () => window.clearTimeout(emitTimerRef.current), [])
@@ -250,9 +255,22 @@ export default function MaterialScheduleFormulaCell({
       formulaEditRef.current = false
       dirtyRef.current = false
       onSelect?.()
-      // One click shows the amount and selects it, so the next figure replaces it.
-      draftRef.current = sourceRef.current
-      if (numeric && typeof event.target.select === "function") event.target.select()
+      const storedFormula = isFormula(sourceRef.current)
+        ? sourceRef.current
+        : isFormula(formulaText)
+          ? formulaText
+          : ""
+      // A cell that already has a formula shows that formula on the first click.
+      if (showFormulaOnFocus && storedFormula) {
+        draftRef.current = storedFormula
+        setDraft(storedFormula)
+        selectOnRevealRef.current = true
+        setLiveText(storedFormula)
+        formulaEditRef.current = true
+      } else {
+        draftRef.current = sourceRef.current
+        if (numeric && typeof event.target.select === "function") event.target.select()
+      }
       setMenuOpen(false)
       onLiveChange?.(null)
     },

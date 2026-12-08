@@ -905,6 +905,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
             numeric={false}
             wrapText
             columnLabel={column.label}
+            showFormulaOnFocus
             onChange={(value, formula) => updateRow(rowIndex, column.key, value, formula, false, row.id)}
           />
           <button
@@ -972,6 +973,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
         numeric={Boolean(column.numeric)}
         wrapText={RATE_BUILD_UP_TEXT_KEYS.has(column.key) || !column.numeric}
         columnLabel={column.label}
+        showFormulaOnFocus
         formatDisplay={
           column.percent
             ? (value) =>
