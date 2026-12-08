@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import ActivityBillSearch, { scrollToActivityRow } from "@/components/project/ActivityBillSearch"
 import EntryUndoButton from "@/components/project/EntryUndoButton"
@@ -142,16 +142,15 @@ function shouldShowColumn(row, columnKey, rows) {
   return true
 }
 
-const RateBuildUpTableRow = memo(
-  function RateBuildUpTableRow({
-    row,
-    rowIndex,
-    resolved,
-    active,
-    renderCell,
-    onDelete,
-    onContextMenu,
-  }) {
+function RateBuildUpTableRow({
+  row,
+  rowIndex,
+  resolved,
+  active,
+  renderCell,
+  onDelete,
+  onContextMenu,
+}) {
     const plantSub = isPlantSubRow(row)
     const grand = isGrandTotalRow(row)
     return (
@@ -202,13 +201,7 @@ const RateBuildUpTableRow = memo(
         </td>
       </tr>
     )
-  },
-  (previous, next) =>
-    previous.row === next.row &&
-    previous.resolved === next.resolved &&
-    previous.active === next.active &&
-    previous.rowIndex === next.rowIndex
-)
+}
 
 export default function ActualCostAnalysisView({ projectId, projectName, onClose }) {
   const [rows, setRows] = useState([])
@@ -226,13 +219,14 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const persistTimerRef = useRef(0)
   const syncBoqTimerRef = useRef(0)
   const rowsRef = useRef(rows)
-  const paintedRowsRef = useRef(rows)
-  // A keystroke writes rowsRef before React state catches up. Do not copy the
-  // previous state back over that edit on the render in between.
-  if (paintedRowsRef.current !== rows) {
-    paintedRowsRef.current = rows
+  const pendingEditRef = useRef(false)
+  const editGenerationRef = useRef(0)
+  // Copy saved rows into the ref only when the user is not mid-edit.
+  // A render of the previous rows must not wipe the figure just typed.
+  useLayoutEffect(() => {
+    if (pendingEditRef.current) return
     rowsRef.current = rows
-  }
+  }, [rows])
 
   const flushPersist = useCallback((next, { syncBoq = false, remember = true } = {}) => {
     saveActualCostAnalysisRows(projectId, next, { remember, syncBoq })
@@ -250,11 +244,14 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     rowsRef.current = next
     if (immediate) {
       flushPersist(next, { syncBoq: true, remember: true })
+      pendingEditRef.current = false
       return
     }
     // Typing stays on screen first. The full save waits until the user pauses.
+    const generation = editGenerationRef.current
     persistTimerRef.current = window.setTimeout(() => {
       flushPersist(rowsRef.current, { syncBoq: true, remember: true })
+      if (editGenerationRef.current === generation) pendingEditRef.current = false
     }, 700)
   }, [flushPersist])
 
@@ -323,9 +320,12 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   useEffect(() => {
     clearUndo()
     const load = ({ fromBoq = false } = {}) => {
+      // A reload from storage still has the previous figure until the debounced save lands.
+      if (pendingEditRef.current && rowsRef.current.length > 0) return
       const stored = readActualCostAnalysisRows(projectId)
       if (listBoqAnalysisItems(projectId).length === 0) {
         // Keep any saved build-up rows — never wipe entered data when BOQ is empty.
+        rowsRef.current = stored
         setRows(stored)
         return
       }
@@ -335,6 +335,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
         current,
         mergeActualCostAnalysisWithBoq(projectId, current)
       )
+      rowsRef.current = merged
       setRows(merged)
       // Only rewrite storage when merge is at least as rich — never shrink filled cells on open.
       if (rateBuildUpRowsFillScore(merged) >= rateBuildUpRowsFillScore(stored)) {
@@ -491,8 +492,12 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     })
   }
 
-  const updateRow = (rowIndex, field, value, formula = "", percentOnly = false) => {
-    const row = rowsRef.current[rowIndex]
+  const updateRow = (rowIndex, field, value, formula = "", percentOnly = false, rowId = "") => {
+    const located = rowId
+      ? rowsRef.current.findIndex((item) => item?.id === rowId)
+      : -1
+    const targetIndex = located >= 0 ? located : rowIndex
+    const row = rowsRef.current[targetIndex]
     const entry = percentOnly ? acceptPercentEntry(value, formula) : { value, formula }
     if (!entry) return
 
@@ -502,7 +507,9 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       if (!nextText || normalizeBoqDescription(previous) === normalizeBoqDescription(nextText)) {
         return
       }
-      trackBeforeChange(rowsRef.current, `${rowIndex}:${field}`)
+      pendingEditRef.current = true
+      editGenerationRef.current += 1
+      trackBeforeChange(rowsRef.current, `${targetIndex}:${field}`)
       renameActivityDescriptionEverywhere(projectId, {
         oldDescription: previous,
         newDescription: nextText,
@@ -511,9 +518,10 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
         skipRateBuildUp: true,
       })
       setRows((current) => {
-        const parentId = current[rowIndex]?.id
-        const next = current.map((item, index) => {
-          if (index === rowIndex) {
+        const at = row?.id ? current.findIndex((item) => item.id === row.id) : targetIndex
+        const parentId = current[at >= 0 ? at : targetIndex]?.id
+        const next = current.map((item, itemIndex) => {
+          if (itemIndex === (at >= 0 ? at : targetIndex)) {
             return { ...item, activityDescription: nextText }
           }
           if (
@@ -535,18 +543,18 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       return
     }
 
-    trackBeforeChange(rowsRef.current, `${rowIndex}:${field}`)
-    const next = rowsRef.current.map((item, index) =>
-      index === rowIndex ? { ...item, [field]: entry.value, [`${field}Formula`]: entry.formula } : item
+    pendingEditRef.current = true
+    editGenerationRef.current += 1
+    trackBeforeChange(rowsRef.current, `${targetIndex}:${field}`)
+    const next = rowsRef.current.map((item, itemIndex) =>
+      itemIndex === targetIndex
+        ? { ...item, [field]: entry.value, [`${field}Formula`]: entry.formula }
+        : item
     )
     rowsRef.current = next
     persistRows(next)
-    // Recalculate fuel cost, plant cost, total cost and rates from the new figure.
-    // The transition keeps the typed character on screen while the totals paint.
-    const painted = next
-    startTransition(() => {
-      setRows(painted)
-    })
+    // Paint the new figure and the costs that come from it in this same update.
+    setRows(next)
   }
 
   const addActivityRow = () => {
@@ -838,7 +846,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
             numeric={false}
             wrapText
             columnLabel="Activity description"
-            onChange={(value) => updateRow(rowIndex, "activityDescription", value, "", false)}
+            onChange={(value) => updateRow(rowIndex, "activityDescription", value, "", false, row.id)}
           />
           {zim ? (
             <div className="pointer-events-none invisible absolute left-0 top-full z-30 mt-1 w-[min(22rem,calc(100vw-2rem))] rounded-md border border-zinc-200 bg-white px-2.5 py-2 text-xs text-zinc-600 opacity-0 shadow-lg transition group-hover:pointer-events-auto group-hover:visible group-hover:opacity-100">
@@ -897,7 +905,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
             numeric={false}
             wrapText
             columnLabel={column.label}
-            onChange={(value, formula) => updateRow(rowIndex, column.key, value, formula, false)}
+            onChange={(value, formula) => updateRow(rowIndex, column.key, value, formula, false, row.id)}
           />
           <button
             type="button"
@@ -975,7 +983,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
               : undefined
         }
         onChange={(value, formula) =>
-          updateRow(rowIndex, column.key, value, formula, Boolean(column.percent))
+          updateRow(rowIndex, column.key, value, formula, Boolean(column.percent), row.id)
         }
       />
     )

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useCloseOnOutsideScroll, useEntrySuggestions } from "@/components/project/EntrySuggestionMenu"
 import FormulaSuggestionMenu from "@/components/project/FormulaSuggestionMenu"
 import {
@@ -52,6 +52,9 @@ export default function MaterialScheduleFormulaCell({
   const source = formulaValue || String(rawValue ?? "")
   const sourceRef = useRef(source)
   const [draft, setDraft] = useState(source)
+  // null means "show the saved amount". A string is the figure the user just typed,
+  // and it stays until the saved amount is that same figure.
+  const [liveText, setLiveText] = useState(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [dismissed, setDismissed] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
@@ -72,13 +75,22 @@ export default function MaterialScheduleFormulaCell({
         : rawValue
   const answerText = String(answerRaw ?? "").trim()
   const autoAnswer = answerText === "" ? String(fallbackDisplay ?? "").trim() : ""
-  const idleValue =
+  const formattedAnswer =
     answerText !== ""
       ? formatDisplay
         ? formatDisplay(answerRaw)
         : String(answerRaw ?? "")
-      : autoAnswer
-  const showAnswerWeight = numeric && Boolean(idleValue)
+      : ""
+  // A stored formula shows its own result. Never fall back to an older figure.
+  const idleValue = isFormula(formulaText)
+    ? evaluatedFromFormula != null && evaluatedFromFormula !== ""
+      ? formatDisplay
+        ? formatDisplay(evaluatedFromFormula)
+        : String(evaluatedFromFormula)
+      : formulaText
+    : formattedAnswer || autoAnswer
+  const display = String(liveText !== null ? liveText : (idleValue ?? ""))
+  const showAnswerWeight = numeric && Boolean(display)
 
   const suggestions = useMemo(
     () =>
@@ -109,51 +121,47 @@ export default function MaterialScheduleFormulaCell({
     el.style.height = `${Math.max(el.scrollHeight, 44) + 2}px`
   }
 
+  const formatCommitted = (text) => {
+    const trimmed = String(text ?? "").trim()
+    if (!trimmed) return autoAnswer
+    if (isFormula(trimmed)) {
+      const evaluated = evaluateFormula(trimmed)
+      if (evaluated != null && evaluated !== "") {
+        return formatDisplay ? formatDisplay(evaluated) : String(evaluated)
+      }
+      return trimmed
+    }
+    return formatDisplay ? formatDisplay(trimmed) : trimmed
+  }
+
+  // Drop the typed text only once the saved cell shows that same amount.
+  // Until then the previous amount cannot paint back over the new one.
   useEffect(() => {
-    if (!inputRef.current) return
-    // The field already shows the figures being typed. Never paint the previous amount over them.
     if (focusedRef.current) return
-    if (dirtyRef.current && source !== lastEmittedRef.current) return
-    dirtyRef.current = false
-    inputRef.current.value = idleValue
+    if (liveText === null) return
+    if (idleValue === liveText) setLiveText(null)
+  }, [idleValue, liveText])
+
+  useLayoutEffect(() => {
     fitWrappedHeight()
-  }, [idleValue, source])
+  }, [display])
 
   useEffect(() => () => window.clearTimeout(emitTimerRef.current), [])
 
-  const showFormatted = (value) => {
-    if (!inputRef.current) return
-    const text = String(value ?? "").trim()
-    if (isFormula(text)) {
-      const evaluated = evaluateFormula(text)
-      if (evaluated != null && evaluated !== "") {
-        inputRef.current.value = formatDisplay ? formatDisplay(evaluated) : String(evaluated)
-        return
-      }
-    }
-    if (!text) {
-      inputRef.current.value = autoAnswer
-      return
-    }
-    inputRef.current.value = formatDisplay ? formatDisplay(value) : text
-  }
-
   const persistDraft = (text) => {
     const { value, formula } = draftFormulaInput(text)
+    let nextValue = value
+    let nextFormula = formula
     if (numeric && isFormula(text)) {
       const evaluated = evaluateFormula(text)
-      const nextValue =
+      nextFormula = String(text).trim()
+      nextValue =
         evaluated != null && evaluated !== ""
           ? String(Math.round(Number(evaluated) * 100) / 100)
-          : isFormula(String(rawValue ?? ""))
-            ? String(answerRaw ?? "")
-            : String(rawValue ?? "")
-      lastEmittedRef.current = formula || nextValue
-      onChange(nextValue, formula)
-      return
+          : nextFormula
     }
-    lastEmittedRef.current = formula || String(value ?? "")
-    onChange(value, formula)
+    lastEmittedRef.current = nextFormula || String(nextValue ?? "")
+    onChange(nextValue, nextFormula)
   }
 
   const enterFormulaEdit = (event) => {
@@ -165,8 +173,7 @@ export default function MaterialScheduleFormulaCell({
         : sourceRef.current
     draftRef.current = formulaSource
     setDraft(formulaSource)
-    if (event?.currentTarget) event.currentTarget.value = formulaSource
-    else if (inputRef.current) inputRef.current.value = formulaSource
+    setLiveText(formulaSource)
     setDismissed(false)
     setActiveIndex(0)
     const target = event?.currentTarget || inputRef.current
@@ -190,7 +197,7 @@ export default function MaterialScheduleFormulaCell({
     const next = String(formula ?? "").trim()
     draftRef.current = next
     setDraft(next)
-    if (inputRef.current) inputRef.current.value = next
+    setLiveText(next)
     persistDraft(next)
     onLiveChange?.(next)
     rememberIfFormula(next)
@@ -207,7 +214,7 @@ export default function MaterialScheduleFormulaCell({
     const next = String(text ?? "")
     draftRef.current = next
     setDraft(next)
-    if (inputRef.current) inputRef.current.value = next
+    setLiveText(next)
     persistDraft(next)
     onLiveChange?.(next)
   }
@@ -243,9 +250,8 @@ export default function MaterialScheduleFormulaCell({
       formulaEditRef.current = false
       dirtyRef.current = false
       onSelect?.()
-      // One click shows the amount. Typing a figure replaces it immediately.
+      // One click shows the amount and selects it, so the next figure replaces it.
       draftRef.current = sourceRef.current
-      event.target.value = idleValue
       if (numeric && typeof event.target.select === "function") event.target.select()
       setMenuOpen(false)
       onLiveChange?.(null)
@@ -260,6 +266,9 @@ export default function MaterialScheduleFormulaCell({
       dirtyRef.current = true
       formulaEditRef.current = true
       draftRef.current = text
+      setDraft(text)
+      // Show the new characters immediately. The saved cell cannot put the old amount back.
+      setLiveText(text)
       if (text.trim().startsWith("=")) {
         setDismissed(false)
         setActiveIndex(0)
@@ -268,12 +277,7 @@ export default function MaterialScheduleFormulaCell({
       } else if (!numeric) {
         refreshEntrySuggestions(text, event.currentTarget)
       }
-      // Push the figure into the row so costs and rates recalculate from it.
-      window.clearTimeout(emitTimerRef.current)
-      emitTimerRef.current = window.setTimeout(() => {
-        if (!dirtyRef.current) return
-        persistDraft(draftRef.current)
-      }, 0)
+      persistDraft(text)
     },
     onBlur: () => {
       window.clearTimeout(emitTimerRef.current)
@@ -283,14 +287,15 @@ export default function MaterialScheduleFormulaCell({
       setMenuOpen(false)
       if (!dirtyRef.current) {
         onLiveChange?.(null)
-        showFormatted(sourceRef.current)
+        setLiveText(null)
         return
       }
       persistDraft(draftRef.current)
       const { value, formula } = commitFormulaInput(draftRef.current, numeric)
       rememberIfFormula(formula || draftRef.current)
       onLiveChange?.(null)
-      showFormatted(value)
+      dirtyRef.current = false
+      setLiveText(formatCommitted(formula || value))
     },
     onKeyDown: (event) => {
       if (entrySuggestions.isOpen && entrySuggestions.handleKeyDown(event)) return
@@ -335,7 +340,7 @@ export default function MaterialScheduleFormulaCell({
         event.preventDefault()
         dirtyRef.current = false
         draftRef.current = sourceRef.current
-        event.currentTarget.value = idleValue
+        setLiveText(null)
         event.currentTarget.blur()
       }
     },
@@ -349,7 +354,7 @@ export default function MaterialScheduleFormulaCell({
           {...TEXT_KEYBOARD_PROPS}
           rows={1}
           wrap="soft"
-          defaultValue={idleValue}
+          value={display}
           placeholder={autoAnswer ? "" : ""}
           aria-label={columnLabel}
           aria-autocomplete="list"
@@ -360,7 +365,7 @@ export default function MaterialScheduleFormulaCell({
         <input
           ref={inputRef}
           {...TEXT_KEYBOARD_PROPS}
-          defaultValue={idleValue}
+          value={display}
           placeholder={autoAnswer ? "" : numeric ? "0 or =3*4" : ""}
           aria-label={columnLabel}
           aria-autocomplete="list"
