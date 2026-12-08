@@ -256,17 +256,7 @@ export default function MaterialScheduleFormulaCell({
     onFocus: (event) => {
       focusedRef.current = true
       onSelect?.()
-      if (revealFormulaOnDoubleClick && !formulaEditRef.current) {
-        // Single click: keep the calculated answer visible. Double-click reveals formula.
-        draftRef.current = idleValue
-        setDraft(idleValue)
-        event.target.value = idleValue
-        setMenuOpen(false)
-        refreshEntrySuggestions(idleValue, event.currentTarget)
-        onLiveChange?.(null)
-        fitWrappedHeight()
-        return
-      }
+      // A click shows the formula that produced the answer, ready to edit.
       formulaEditRef.current = true
       draftRef.current = sourceRef.current
       setDraft(sourceRef.current)

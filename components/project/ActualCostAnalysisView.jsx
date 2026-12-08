@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import ActivityBillSearch, { scrollToActivityRow } from "@/components/project/ActivityBillSearch"
 import EntryUndoButton from "@/components/project/EntryUndoButton"
@@ -142,6 +142,74 @@ function shouldShowColumn(row, columnKey, rows) {
   return true
 }
 
+const RateBuildUpTableRow = memo(
+  function RateBuildUpTableRow({
+    row,
+    rowIndex,
+    resolved,
+    active,
+    renderCell,
+    onDelete,
+    onContextMenu,
+  }) {
+    const plantSub = isPlantSubRow(row)
+    const grand = isGrandTotalRow(row)
+    return (
+      <tr
+        data-row-id={row.id}
+        onContextMenu={(event) => {
+          if (grand) return
+          event.preventDefault()
+          onContextMenu(rowIndex, event.clientX, event.clientY)
+        }}
+        className={`border-b border-zinc-200 align-top ${
+          active
+            ? "bg-emerald-50 ring-2 ring-inset ring-emerald-500"
+            : grand
+              ? "bg-amber-50/70"
+              : plantSub
+                ? "bg-zinc-50/80"
+                : "bg-white"
+        }`}
+      >
+        {RATE_BUILD_UP_COLUMNS.map((column) => (
+          <td
+            key={column.key}
+            className={`px-3 py-3 align-top whitespace-normal break-words [overflow-wrap:anywhere] ${
+              column.key === "activityDescription"
+                ? "min-w-[16rem] w-[24rem] max-w-[28rem]"
+                : column.key === "plantName" || column.key === "materialDescription"
+                  ? "min-w-[10rem] max-w-[16rem]"
+                  : column.key === "billNo" || column.key === "unit" || column.key === "materialUnit"
+                    ? "min-w-[5.5rem] max-w-[8rem]"
+                    : ""
+            }`}
+          >
+            {renderCell(row, rowIndex, column, resolved)}
+          </td>
+        ))}
+        <td className="no-print px-3 py-3 text-right align-top">
+          {grand ? null : (
+            <button
+              type="button"
+              onClick={() => onDelete?.(rowIndex)}
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-400 hover:bg-zinc-50"
+            >
+              <Icon name="trash-2" size={13} />
+              Delete
+            </button>
+          )}
+        </td>
+      </tr>
+    )
+  },
+  (previous, next) =>
+    previous.row === next.row &&
+    previous.resolved === next.resolved &&
+    previous.active === next.active &&
+    previous.rowIndex === next.rowIndex
+)
+
 export default function ActualCostAnalysisView({ projectId, projectName, onClose }) {
   const [rows, setRows] = useState([])
   const [libraryOpen, setLibraryOpen] = useState(false)
@@ -151,10 +219,13 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const [saving, setSaving] = useState(false)
   const [activeRowId, setActiveRowId] = useState("")
   const tableScrollRef = useRef(null)
-  const { canUndo, trackBeforeChange, endEditSession, undo, clear: clearUndo } = useEntryUndo()
+  const { canUndo, trackBeforeChange, endEditSession, undo, clear: clearUndo } = useEntryUndo({
+    shallow: true,
+  })
   const exitHref = getRateAnalysisHubHref(projectId)
   const persistTimerRef = useRef(0)
   const syncBoqTimerRef = useRef(0)
+  const paintTimerRef = useRef(0)
   const rowsRef = useRef(rows)
   rowsRef.current = rows
 
@@ -170,11 +241,13 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const persistRows = useCallback((next, { immediate = false } = {}) => {
     setSavedMessage("")
     window.clearTimeout(persistTimerRef.current)
+    window.clearTimeout(syncBoqTimerRef.current)
+    rowsRef.current = next
     if (immediate) {
       flushPersist(next, { syncBoq: true, remember: true })
       return
     }
-    flushPersist(next, { syncBoq: false, remember: true })
+    // Typing stays on screen first. The full save waits until the user pauses.
     persistTimerRef.current = window.setTimeout(() => {
       flushPersist(rowsRef.current, { syncBoq: true, remember: true })
     }, 700)
@@ -217,6 +290,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       // Flush pending saves — never drop the last edit on close.
       window.clearTimeout(persistTimerRef.current)
       window.clearTimeout(syncBoqTimerRef.current)
+      window.clearTimeout(paintTimerRef.current)
       if (rowsRef.current?.length) {
         flushPersist(rowsRef.current, { syncBoq: true, remember: true })
       }
@@ -266,7 +340,13 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
 
     load({ fromBoq: false })
     return subscribeGroveStore((key) => {
-      if (key === BOQ_STORAGE_KEY) load({ fromBoq: true })
+      if (key !== BOQ_STORAGE_KEY) return
+      const active = document.activeElement
+      const typing =
+        active instanceof HTMLElement &&
+        (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)
+      if (typing) return
+      load({ fromBoq: true })
     })
   }, [projectId, clearUndo])
 
@@ -351,12 +431,29 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     if (changed) updateProjectBoqItems(projectId, boq.id, items)
   }
 
+  const resolvedCacheRef = useRef(new Map())
   const resolvedRows = useMemo(() => {
+    const cache = resolvedCacheRef.current
     return rows.map((row) => {
       if (isGrandTotalRow(row)) {
-        return resolveGrandTotalRow(row, groupCostRows(rows, row.parentId))
+        const group = groupCostRows(rows, row.parentId)
+        const signature = group
+          .map(
+            (item) =>
+              `${item.id}:${item.fuelAllocated}:${item.fuelPrice}:${item.plantHire}:${item.laborCost}:${item.materialQty}:${item.unitPrice}:${item.production}:${item.overheads}:${item.profit}:${item.allowablePercentage}`
+          )
+          .join("|")
+        const cached = cache.get(row.id)
+        if (cached?.signature === signature) return cached.resolved
+        const resolved = resolveGrandTotalRow(row, group)
+        cache.set(row.id, { signature, resolved })
+        return resolved
       }
-      return resolveActualCostAnalysisRow(row)
+      const cached = cache.get(row.id)
+      if (cached?.row === row) return cached.resolved
+      const resolved = resolveActualCostAnalysisRow(row)
+      cache.set(row.id, { row, resolved })
+      return resolved
     })
   }, [rows])
 
@@ -435,14 +532,19 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     }
 
     trackBeforeChange(rowsRef.current, `${rowIndex}:${field}`)
-    setRows((current) => {
-      const next = current.map((row, index) =>
-        index === rowIndex ? { ...row, [field]: entry.value, [`${field}Formula`]: entry.formula } : row
-      )
-      rowsRef.current = next
-      persistRows(next)
-      return next
-    })
+    const next = rowsRef.current.map((item, index) =>
+      index === rowIndex ? { ...item, [field]: entry.value, [`${field}Formula`]: entry.formula } : item
+    )
+    rowsRef.current = next
+    persistRows(next)
+    // The cell already shows what was typed. Repaint the calculated columns after a short pause
+    // so a big template does not rebuild on every key.
+    window.clearTimeout(paintTimerRef.current)
+    paintTimerRef.current = window.setTimeout(() => {
+      startTransition(() => {
+        setRows(rowsRef.current)
+      })
+    }, 80)
   }
 
   const addActivityRow = () => {
@@ -993,64 +1095,18 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
                 </tr>
               </thead>
               <tbody key={tableEpoch}>
-                {rows.map((row, rowIndex) => {
-                  const resolved = resolvedRows[rowIndex]
-                  const plantSub = isPlantSubRow(row)
-                  const grand = isGrandTotalRow(row)
-                  return (
-                    <tr
-                      key={row.id}
-                      data-row-id={row.id}
-                      onContextMenu={(event) => {
-                        if (grand) return
-                        event.preventDefault()
-                        setContextMenu({
-                          rowIndex,
-                          x: event.clientX,
-                          y: event.clientY,
-                        })
-                      }}
-                      className={`border-b border-zinc-200 align-top ${
-                        row.id === activeRowId
-                          ? "bg-emerald-50 ring-2 ring-inset ring-emerald-500"
-                          : grand
-                          ? "bg-amber-50/70"
-                          : plantSub
-                            ? "bg-zinc-50/80"
-                            : "bg-white"
-                      }`}
-                    >
-                      {RATE_BUILD_UP_COLUMNS.map((column) => (
-                        <td
-                          key={column.key}
-                          className={`px-3 py-3 align-top whitespace-normal break-words [overflow-wrap:anywhere] ${
-                            column.key === "activityDescription"
-                              ? "min-w-[16rem] w-[24rem] max-w-[28rem]"
-                              : column.key === "plantName" || column.key === "materialDescription"
-                                ? "min-w-[10rem] max-w-[16rem]"
-                                : column.key === "billNo" || column.key === "unit" || column.key === "materialUnit"
-                                  ? "min-w-[5.5rem] max-w-[8rem]"
-                                  : ""
-                          }`}
-                        >
-                          {renderCell(row, rowIndex, column, resolved)}
-                        </td>
-                      ))}
-                      <td className="no-print px-3 py-3 text-right align-top">
-                        {grand ? null : (
-                          <button
-                            type="button"
-                            onClick={() => deleteRow(rowIndex)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-400 hover:bg-zinc-50"
-                          >
-                            <Icon name="trash-2" size={13} />
-                            Delete
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  )
-                })}
+                {rows.map((row, rowIndex) => (
+                  <RateBuildUpTableRow
+                    key={row.id}
+                    row={row}
+                    rowIndex={rowIndex}
+                    resolved={resolvedRows[rowIndex]}
+                    active={row.id === activeRowId}
+                    renderCell={renderCell}
+                    onDelete={deleteRow}
+                    onContextMenu={(index, x, y) => setContextMenu({ rowIndex: index, x, y })}
+                  />
+                ))}
               </tbody>
             </table>
             </div>

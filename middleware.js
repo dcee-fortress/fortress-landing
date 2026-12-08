@@ -18,7 +18,9 @@ export function middleware(request) {
   const { pathname } = request.nextUrl
 
   if (isRodcroftHost(host)) {
-    if (isAsset(pathname) || pathname === RODCROFT_PROJECT_PATH || pathname.startsWith(`${RODCROFT_PROJECT_PATH}/`)) {
+    // Any Rodcroft project can open. Only the bare home address goes to Chadcombe.
+    const isProjectPath = pathname === "/project" || pathname.startsWith("/project/")
+    if (isAsset(pathname) || isProjectPath) {
       return NextResponse.next()
     }
     const url = request.nextUrl.clone()
