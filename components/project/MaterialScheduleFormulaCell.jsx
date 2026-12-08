@@ -255,12 +255,9 @@ export default function MaterialScheduleFormulaCell({
       formulaEditRef.current = false
       dirtyRef.current = false
       onSelect?.()
-      const storedFormula = isFormula(sourceRef.current)
-        ? sourceRef.current
-        : isFormula(formulaText)
-          ? formulaText
-          : ""
-      // A cell that already has a formula shows that formula on the first click.
+      const storedFormula =
+        [formulaText, source, sourceRef.current].find((value) => isFormula(value)) || ""
+      // A saved formula, such as fuel allocated, shows again on the first click.
       if (showFormulaOnFocus && storedFormula) {
         draftRef.current = storedFormula
         setDraft(storedFormula)

@@ -2,9 +2,9 @@ import { defaultCache } from "@serwist/next/worker"
 import { Serwist, CacheFirst, ExpirationPlugin } from "serwist"
 import { appHomeForHost, isRodcroftHost, RODCROFT_PROJECT_PATH } from "../lib/hostApps.js"
 
-const PAGE_CACHE = "rodcroft-pages-v25"
-const STATIC_CACHE = "rodcroft-static-v25"
-const RSC_CACHE = "rodcroft-rsc-v25"
+const PAGE_CACHE = "rodcroft-pages-v26"
+const STATIC_CACHE = "rodcroft-static-v26"
+const RSC_CACHE = "rodcroft-rsc-v26"
 
 function hostName(hostname) {
   return String(hostname || "")
@@ -105,6 +105,9 @@ const LEGACY_CACHES = [
   "rodcroft-pages-v24",
   "rodcroft-static-v24",
   "rodcroft-rsc-v24",
+  "rodcroft-pages-v25",
+  "rodcroft-static-v25",
+  "rodcroft-rsc-v25",
 ]
 
 function isRscRequest(request) {

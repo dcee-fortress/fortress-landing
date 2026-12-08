@@ -337,8 +337,11 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       )
       rowsRef.current = merged
       setRows(merged)
-      // Only rewrite storage when merge is at least as rich — never shrink filled cells on open.
-      if (rateBuildUpRowsFillScore(merged) >= rateBuildUpRowsFillScore(stored)) {
+      // Save the bill order. A shorter list is the same bill with the duplicate rows removed.
+      const storedScore = rateBuildUpRowsFillScore(stored)
+      const mergedScore = rateBuildUpRowsFillScore(merged)
+      const droppedDuplicates = merged.length > 0 && merged.length < stored.length
+      if (merged.length > 0 && (mergedScore >= storedScore || droppedDuplicates)) {
         saveActualCostAnalysisRows(projectId, merged, { remember: false, syncBoq: false })
       }
     }
