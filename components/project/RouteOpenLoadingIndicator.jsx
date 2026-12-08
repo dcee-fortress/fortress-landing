@@ -22,7 +22,7 @@ export default function RouteOpenLoadingIndicator() {
       setVisible(true)
       window.clearTimeout(hideTimer)
       // Safety: never leave the spinner spinning forever.
-      hideTimer = window.setTimeout(() => setVisible(false), 12_000)
+      hideTimer = window.setTimeout(() => setVisible(false), 45_000)
     }
 
     const onClick = (event) => {

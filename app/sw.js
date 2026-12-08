@@ -30,8 +30,11 @@ function homePath() {
     : appHomeForHost(self.location.hostname)
 }
 
-/** When no cache exists, wait this long for network before falling through. */
-const NETWORK_TIMEOUT_MS = 1200
+/**
+ * A cold Rodcroft page from Cape Town often takes well over 12s.
+ * Aborting sooner, then finding an empty cache, is why the next page never opened.
+ */
+const NETWORK_TIMEOUT_MS = 45000
 const LEGACY_CACHES = [
   "rodcroft-pages",
   "rodcroft-static",
@@ -297,10 +300,35 @@ async function cacheDocumentHtml(request) {
   }
 }
 
+/**
+ * Re-fetch inside the worker. A navigation request cannot be passed to fetch()
+ * with a new signal — Chrome throws, the cache is empty, and the click never opens.
+ */
+function requestForNetwork(request, signal) {
+  if (request.mode === "navigate") {
+    return new Request(request.url, {
+      method: "GET",
+      headers: new Headers(request.headers),
+      mode: "same-origin",
+      credentials: "include",
+      redirect: "follow",
+      cache: "no-store",
+      signal,
+    })
+  }
+  return new Request(request, { signal })
+}
+
 function fetchWithTimeout(request, timeoutMs = NETWORK_TIMEOUT_MS) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
-  return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer))
+  let next = request
+  try {
+    next = requestForNetwork(request, controller.signal)
+  } catch {
+    next = request
+  }
+  return fetch(next).finally(() => clearTimeout(timer))
 }
 
 /**
@@ -378,10 +406,8 @@ async function handleNavigationRequest({ request, event }) {
     event?.waitUntil?.(putPageCache(pathKey, new URL(pathKey, url.origin).href, response.clone()))
   }
 
-  // A cold Rodcroft page can take longer than a couple of seconds. Aborting early
-  // and then finding an empty cache is why a click never opened the page.
   try {
-    const response = await fetchWithTimeout(request, 12000)
+    const response = await fetchWithTimeout(request, NETWORK_TIMEOUT_MS)
     if (response) {
       if (response.ok) store(response)
       return response
@@ -390,10 +416,12 @@ async function handleNavigationRequest({ request, event }) {
     /* no connection yet */
   }
 
-  if (await matchCachedPage(pathKey)) return savedDocument(request)
+  // Same page only. A different saved screen is why the click looked like it did nothing.
+  const exact = await matchCachedPage(pathKey)
+  if (exact) return exact
 
   try {
-    const response = await fetchWithTimeout(request, 12000)
+    const response = await fetchWithTimeout(request, NETWORK_TIMEOUT_MS)
     if (response) {
       if (response.ok) store(response)
       return response
@@ -401,7 +429,11 @@ async function handleNavigationRequest({ request, event }) {
   } catch {
     /* still nothing on the network */
   }
-  return savedDocument(request)
+  if (isDeviceOffline()) return savedDocument(request)
+  return new Response("This page did not open. Check the connection and try again.", {
+    status: 504,
+    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+  })
 }
 
 function isFuelScheduleRsc(request) {
@@ -476,10 +508,8 @@ async function handleRscRequest({ request, event }) {
     return savedRscOrDocument(request, event)
   }
 
-  // Online: wait for the live screen. A short timeout plus an empty cache
-  // returned a blank 504, and the page never opened.
   try {
-    const response = await fetchWithTimeout(request, 12000)
+    const response = await fetchWithTimeout(request, NETWORK_TIMEOUT_MS)
     if (response) {
       if (response.ok) {
         event?.waitUntil?.(Promise.all([putRsc(cache, request, response.clone()), cacheDocumentHtml(request)]))
@@ -494,7 +524,7 @@ async function handleRscRequest({ request, event }) {
   if (cached) return cached
 
   try {
-    const response = await fetchWithTimeout(request, 12000)
+    const response = await fetchWithTimeout(request, NETWORK_TIMEOUT_MS)
     if (response) {
       if (response.ok) {
         event?.waitUntil?.(Promise.all([putRsc(cache, request, response.clone()), cacheDocumentHtml(request)]))
@@ -511,6 +541,12 @@ async function handleRscRequest({ request, event }) {
 function savedRscOrDocument(request, event) {
   if (isRouterPrefetch(request)) {
     return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
+  }
+  // Online: let Next load the real document. Telling the window to open a saved
+  // page here marked the app offline and bounced the click back to the screen
+  // that was already open.
+  if (!isDeviceOffline()) {
+    return new Response("", { status: 504, headers: { "Cache-Control": "no-store" } })
   }
   event?.waitUntil?.(openCachedDocumentFromClient(request))
   return new Response("", { status: 504, headers: { "Cache-Control": "no-store" } })
