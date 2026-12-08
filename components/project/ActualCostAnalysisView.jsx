@@ -225,9 +225,14 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const exitHref = getRateAnalysisHubHref(projectId)
   const persistTimerRef = useRef(0)
   const syncBoqTimerRef = useRef(0)
-  const paintTimerRef = useRef(0)
   const rowsRef = useRef(rows)
-  rowsRef.current = rows
+  const paintedRowsRef = useRef(rows)
+  // A keystroke writes rowsRef before React state catches up. Do not copy the
+  // previous state back over that edit on the render in between.
+  if (paintedRowsRef.current !== rows) {
+    paintedRowsRef.current = rows
+    rowsRef.current = rows
+  }
 
   const flushPersist = useCallback((next, { syncBoq = false, remember = true } = {}) => {
     saveActualCostAnalysisRows(projectId, next, { remember, syncBoq })
@@ -290,7 +295,6 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       // Flush pending saves — never drop the last edit on close.
       window.clearTimeout(persistTimerRef.current)
       window.clearTimeout(syncBoqTimerRef.current)
-      window.clearTimeout(paintTimerRef.current)
       if (rowsRef.current?.length) {
         flushPersist(rowsRef.current, { syncBoq: true, remember: true })
       }
@@ -537,14 +541,12 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     )
     rowsRef.current = next
     persistRows(next)
-    // The cell already shows what was typed. Repaint the calculated columns after a short pause
-    // so a big template does not rebuild on every key.
-    window.clearTimeout(paintTimerRef.current)
-    paintTimerRef.current = window.setTimeout(() => {
-      startTransition(() => {
-        setRows(rowsRef.current)
-      })
-    }, 80)
+    // Recalculate fuel cost, plant cost, total cost and rates from the new figure.
+    // The transition keeps the typed character on screen while the totals paint.
+    const painted = next
+    startTransition(() => {
+      setRows(painted)
+    })
   }
 
   const addActivityRow = () => {

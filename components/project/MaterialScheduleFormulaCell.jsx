@@ -111,8 +111,10 @@ export default function MaterialScheduleFormulaCell({
 
   useEffect(() => {
     if (!inputRef.current) return
-    // While the user is typing, the field already shows their figures. Do not write over them.
+    // The field already shows the figures being typed. Never paint the previous amount over them.
     if (focusedRef.current) return
+    if (dirtyRef.current && source !== lastEmittedRef.current) return
+    dirtyRef.current = false
     inputRef.current.value = idleValue
     fitWrappedHeight()
   }, [idleValue, source])
@@ -266,35 +268,29 @@ export default function MaterialScheduleFormulaCell({
       } else if (!numeric) {
         refreshEntrySuggestions(text, event.currentTarget)
       }
-      // The figure stays in this field. The table is saved when the cell is left,
-      // so a big template does not rebuild while the user is still typing.
+      // Push the figure into the row so costs and rates recalculate from it.
+      window.clearTimeout(emitTimerRef.current)
+      emitTimerRef.current = window.setTimeout(() => {
+        if (!dirtyRef.current) return
+        persistDraft(draftRef.current)
+      }, 0)
     },
     onBlur: () => {
       window.clearTimeout(emitTimerRef.current)
       focusedRef.current = false
       formulaEditRef.current = false
       entrySuggestions.close()
+      setMenuOpen(false)
       if (!dirtyRef.current) {
         onLiveChange?.(null)
         showFormatted(sourceRef.current)
-        setMenuOpen(false)
         return
       }
+      persistDraft(draftRef.current)
       const { value, formula } = commitFormulaInput(draftRef.current, numeric)
-      const nextSource = formula || String(value ?? "")
-      const currentSource = formulaValue || String(rawValue ?? "")
-      // Undo/replace may have already restored props — don't write the old draft back.
-      if (nextSource === currentSource) {
-        onLiveChange?.(null)
-        showFormatted(value)
-        setMenuOpen(false)
-        return
-      }
       rememberIfFormula(formula || draftRef.current)
-      onChange(value, formula)
       onLiveChange?.(null)
       showFormatted(value)
-      setMenuOpen(false)
     },
     onKeyDown: (event) => {
       if (entrySuggestions.isOpen && entrySuggestions.handleKeyDown(event)) return
