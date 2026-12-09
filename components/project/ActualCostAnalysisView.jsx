@@ -219,6 +219,7 @@ function RateBuildUpTableRow({
 export default function ActualCostAnalysisView({ projectId, projectName, onClose }) {
   const [rows, setRows] = useState([])
   const [contractMode, setContractMode] = useState("main")
+  const [pendingMode, setPendingMode] = useState(null)
   const columns = useMemo(() => rateBuildUpColumnsForMode(contractMode), [contractMode])
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [contextMenu, setContextMenu] = useState(null)
@@ -1039,16 +1040,11 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                const next = contractMode === "sub" ? "main" : "sub"
-                saveRateBuildUpMode(projectId, next)
-                setContractMode(next)
-                syncBoqRatesFromBuildUp(projectId)
-              }}
+              onClick={() => setPendingMode(contractMode === "sub" ? "main" : "sub")}
               title={
                 contractMode === "sub"
-                  ? "Subcontractor mode. Margin uses allowable cost. Click for main contractor mode."
-                  : "Main contractor mode. Margin uses bill cost. Click for subcontractor mode."
+                  ? "Subcontractor mode. Head QS margin = allowable cost − actual cost. Click to ask before changing to main contractor mode."
+                  : "Main contractor mode. Head QS margin = bill cost − actual cost. Click to ask before changing to subcontractor mode."
               }
               className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-semibold transition ${
                 contractMode === "sub"
@@ -1205,6 +1201,57 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
           >
             Replace row
           </button>
+        </div>
+      ) : null}
+
+      {pendingMode ? (
+        <div
+          className="fixed inset-0 z-[160] flex items-center justify-center bg-zinc-950/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm rate build-up mode"
+        >
+          <div className="w-full max-w-lg rounded-xl border border-zinc-200 bg-white p-5 shadow-2xl">
+            <h2 className="text-lg font-semibold text-zinc-900">
+              Change to {pendingMode === "sub" ? "Subcontractor mode" : "Main contractor mode"}?
+            </h2>
+            <p className="mt-3 text-sm leading-6 text-zinc-700">
+              Are you sure you want to change from{" "}
+              {contractMode === "sub" ? "Subcontractor mode" : "Main contractor mode"} to{" "}
+              {pendingMode === "sub" ? "Subcontractor mode" : "Main contractor mode"}?
+            </p>
+            <p className="mt-3 text-sm leading-6 text-zinc-800">
+              {pendingMode === "sub"
+                ? "Subcontractor mode: Head QS margin = allowable cost − actual cost. Margin % = (allowable cost − actual cost) / allowable cost × 100."
+                : "Main contractor mode: Head QS margin = bill cost − actual cost. Margin % = (bill cost − actual cost) / bill cost × 100."}
+            </p>
+            <p className="mt-2 text-sm leading-6 text-zinc-600">
+              {pendingMode === "sub"
+                ? "This is different from Main contractor mode, which uses bill cost − actual cost."
+                : "This is different from Subcontractor mode, which uses allowable cost − actual cost."}
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingMode(null)}
+                className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
+              >
+                No
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  saveRateBuildUpMode(projectId, pendingMode)
+                  setContractMode(pendingMode)
+                  syncBoqRatesFromBuildUp(projectId)
+                  setPendingMode(null)
+                }}
+                className="rounded-lg border border-zinc-900 bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-800"
+              >
+                Yes, change mode
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
     </div>

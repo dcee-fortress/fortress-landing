@@ -139,11 +139,23 @@ export default function QsOverviewDashboardView({
       mode,
       sections: [
         {
-          title: "QS margin table",
+          title:
+            contractMode === "sub"
+              ? "QS margin table — Subcontractor mode. Margin = allowable cost − actual cost."
+              : "QS margin table — Main contractor mode. Margin = bill cost − actual cost.",
           showTotal: false,
           columns: columns.map((column) => ({
             key: column.key,
-            label: column.label,
+            label:
+              column.key === "margin"
+                ? contractMode === "sub"
+                  ? "Margin (allowable − actual)"
+                  : "Margin (bill − actual)"
+                : column.key === "marginPercent"
+                  ? contractMode === "sub"
+                    ? "Margin % of allowable"
+                    : "Margin % of bill"
+                  : column.label,
             align: column.align,
             kind: "text",
             total: false,
@@ -251,12 +263,27 @@ export default function QsOverviewDashboardView({
                   ? "Cumulative production and bill cost from the project start. Actual cost is the project-to-date valuations entry."
                   : "Each activity in this period, with that period's daily production, bill cost, and actual cost added up."}
             </p>
+            <p className="mt-1 text-sm font-semibold text-zinc-900">
+              {contractMode === "sub"
+                ? "Subcontractor mode. Margin = allowable cost − actual cost. Margin % = (allowable cost − actual cost) / allowable cost × 100."
+                : "Main contractor mode. Margin = bill cost − actual cost. Margin % = (bill cost − actual cost) / bill cost × 100."}
+            </p>
           </div>
         </div>
         <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
           <div className="overflow-x-auto px-4 py-4 sm:px-6">
             <table className="w-full min-w-[1200px] border-collapse text-sm">
               <thead>
+                <tr className="bg-amber-50 text-zinc-900">
+                  <th
+                    colSpan={columns.length}
+                    className="border border-amber-200 px-3 py-2 text-left text-sm font-semibold"
+                  >
+                    {contractMode === "sub"
+                      ? "Subcontractor mode. This table's margin = allowable cost − actual cost. Margin % = (allowable cost − actual cost) / allowable cost × 100."
+                      : "Main contractor mode. This table's margin = bill cost − actual cost. Margin % = (bill cost − actual cost) / bill cost × 100."}
+                  </th>
+                </tr>
                 <tr className="bg-zinc-900 text-white">
                   {columns.map((column) => (
                     <th
@@ -265,7 +292,15 @@ export default function QsOverviewDashboardView({
                         column.align === "left" ? "text-left" : "text-right"
                       }`}
                     >
-                      {column.label}
+                      {column.key === "margin"
+                        ? contractMode === "sub"
+                          ? "Margin (allowable − actual)"
+                          : "Margin (bill − actual)"
+                        : column.key === "marginPercent"
+                          ? contractMode === "sub"
+                            ? "Margin % of allowable"
+                            : "Margin % of bill"
+                          : column.label}
                     </th>
                   ))}
                 </tr>
