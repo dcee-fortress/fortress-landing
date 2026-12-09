@@ -21,6 +21,7 @@ import {
   getOfflinePendingCount,
   hasOfflineQueue,
   hydrateOfflineQueueFromIndexedDb,
+  readOfflineQueue,
   syncOfflineEditsWhenOnline,
 } from "@/lib/offlineSync"
 
@@ -157,7 +158,14 @@ export default function OfflineAppBootstrap() {
     // Paint from last synced local data before any network work.
     hydrateGroveStoreFromSession()
     void hydrateGroveStoreFromIndexedDb({ onlyMissing: true })
-    void hydrateOfflineQueueFromIndexedDb().then(() => {
+    void hydrateOfflineQueueFromIndexedDb().then(async () => {
+      const queue = readOfflineQueue()
+      const { runSystemStorageWrite } = await import("@/lib/sharedPersistence")
+      runSystemStorageWrite(() => {
+        for (const [key, entry] of Object.entries(queue)) {
+          if (typeof entry?.value === "string") setGroveItem(key, entry.value)
+        }
+      })
       setPendingOffline(hasOfflineQueue())
       setPendingCount(getOfflinePendingCount())
       if (readOnline()) syncOfflineEditsWhenOnline()

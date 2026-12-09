@@ -242,18 +242,18 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     window.clearTimeout(persistTimerRef.current)
     window.clearTimeout(syncBoqTimerRef.current)
     rowsRef.current = next
+    // The typed figure is stored on this device immediately, including while offline.
+    flushPersist(next, { syncBoq: immediate, remember: true })
     if (immediate) {
-      flushPersist(next, { syncBoq: true, remember: true })
       pendingEditRef.current = false
       return
     }
-    // Typing stays on screen first. The full save waits until the user pauses.
     const generation = editGenerationRef.current
     persistTimerRef.current = window.setTimeout(() => {
-      flushPersist(rowsRef.current, { syncBoq: true, remember: true })
+      syncBoqRatesFromBuildUp(projectId)
       if (editGenerationRef.current === generation) pendingEditRef.current = false
     }, 700)
-  }, [flushPersist])
+  }, [flushPersist, projectId])
 
   const handleSave = useCallback(async () => {
     setSaving(true)
