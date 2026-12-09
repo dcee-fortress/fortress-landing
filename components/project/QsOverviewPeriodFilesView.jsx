@@ -4,6 +4,7 @@ import { useMemo } from "react"
 import Link from "next/link"
 import Icon from "@/components/icon/icon"
 import { useProjectData } from "@/components/project/ProjectDataProvider"
+import { readRateBuildUpMode } from "@/lib/actualCostAnalysis"
 import { getDailyFiles, getMonthlyFiles, getWeeklyFiles } from "@/lib/projectFiles"
 import {
   formatQsOverviewCell,
@@ -50,7 +51,8 @@ export default function QsOverviewPeriodFilesView({ projectId, projectName, peri
         ) : (
           files.map((file) => {
             const totals = summarizeQsOverviewRows(
-              getQsOverviewRowsForPeriod(projectId, period, file.id)
+              getQsOverviewRowsForPeriod(projectId, period, file.id),
+              readRateBuildUpMode(projectId)
             )
             return (
               <li key={file.id}>

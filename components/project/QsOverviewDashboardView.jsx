@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo } from "react"
+import { readRateBuildUpMode } from "@/lib/actualCostAnalysis"
 import Link from "next/link"
 import ExportPdfButton from "@/components/project/ExportPdfButton"
 import Icon from "@/components/icon/icon"
@@ -25,7 +26,7 @@ import {
   getQsOverviewPeriodHref,
   getQsOverviewRowsForPeriod,
   marginToneClassFromPercent,
-  QS_OVERVIEW_COLUMNS,
+  qsOverviewColumnsForMode,
   summarizeQsOverviewRows,
 } from "@/lib/qsOverview"
 
@@ -46,12 +47,21 @@ export default function QsOverviewDashboardView({
   const { version } = useProjectData()
   const hasHydrated = useHasHydrated()
 
+  const contractMode = useMemo(() => {
+    void version
+    return readRateBuildUpMode(projectId)
+  }, [projectId, version])
+  const columns = useMemo(() => qsOverviewColumnsForMode(contractMode), [contractMode])
+
   const rows = useMemo(() => {
     void version
     return getQsOverviewRowsForPeriod(projectId, period, fileId)
   }, [projectId, period, fileId, version])
 
-  const totals = useMemo(() => summarizeQsOverviewRows(rows), [rows])
+  const totals = useMemo(
+    () => summarizeQsOverviewRows(rows, contractMode),
+    [rows, contractMode]
+  )
 
   const materialLines = useMemo(() => {
     void version
@@ -131,7 +141,7 @@ export default function QsOverviewDashboardView({
         {
           title: "QS margin table",
           showTotal: false,
-          columns: QS_OVERVIEW_COLUMNS.map((column) => ({
+          columns: columns.map((column) => ({
             key: column.key,
             label: column.label,
             align: column.align,
@@ -140,7 +150,7 @@ export default function QsOverviewDashboardView({
           })),
           rows: rows.map((row) =>
             Object.fromEntries(
-              QS_OVERVIEW_COLUMNS.map((column) => [
+              columns.map((column) => [
                 column.key,
                 formatQsOverviewCell(column.key, row[column.key]),
               ])
@@ -208,14 +218,16 @@ export default function QsOverviewDashboardView({
           </h1>
           <p className="max-w-3xl text-sm text-zinc-500">
             {period === "project-to-date"
-              ? "Production, bill cost, allowable cost, and actual cost are added up from each day, from the project start. Actual cost is the project-to-date valuations total. "
+              ? "Production, bill cost, and actual cost are added up from each day, from the project start. Actual cost is the project-to-date valuations total. "
               : period === "daily"
-                ? "Production, bill cost, allowable cost, and actual cost are this day's valuations entry. Bill cost = this day's production × bill rate. "
-                : "Production, bill cost, allowable cost, and actual cost are the days in this period added together. "}
+                ? "Production, bill cost, and actual cost are this day's valuations entry. Bill cost = this day's production × bill rate. "
+                : "Production, bill cost, and actual cost are the days in this period added together. "}
             Actual rate = actual cost ÷ production. Production 0 and cost 0 shows 0. Production 0
-            and cost above 0 shows N/A in red. Margin = bill cost − actual cost. Margin % = (bill
-            cost − actual cost) / bill cost × 100. Margin and margin % at 15% and below are shown
-            in red. Above 15% is green.
+            and cost above 0 shows N/A in red.{" "}
+            {contractMode === "sub"
+              ? "Subcontractor mode. Margin = allowable cost − actual cost. Margin % = (allowable cost − actual cost) / allowable cost × 100."
+              : "Main contractor mode. Margin = bill cost − actual cost. Margin % = (bill cost − actual cost) / bill cost × 100."}{" "}
+            Margin and margin % at 15% and below are shown in red. Above 15% is green.
           </p>
         </div>
         <ExportPdfButton
@@ -234,10 +246,10 @@ export default function QsOverviewDashboardView({
             </h2>
             <p className="text-sm text-zinc-500">
               {period === "daily"
-                ? "This day's production, bill cost, allowable cost, and actual cost from the daily valuations entry."
+                ? "This day's production, bill cost, and actual cost from the daily valuations entry."
                 : period === "project-to-date"
-                  ? "Cumulative production, bill cost, and allowable cost from the project start. Actual cost is the project-to-date valuations entry."
-                  : "Each activity in this period, with that period's daily production, bill cost, allowable cost, and actual cost added up."}
+                  ? "Cumulative production and bill cost from the project start. Actual cost is the project-to-date valuations entry."
+                  : "Each activity in this period, with that period's daily production, bill cost, and actual cost added up."}
             </p>
           </div>
         </div>
@@ -246,7 +258,7 @@ export default function QsOverviewDashboardView({
             <table className="w-full min-w-[1200px] border-collapse text-sm">
               <thead>
                 <tr className="bg-zinc-900 text-white">
-                  {QS_OVERVIEW_COLUMNS.map((column) => (
+                  {columns.map((column) => (
                     <th
                       key={column.key}
                       className={`border border-zinc-300 px-3 py-3 font-semibold ${
@@ -262,7 +274,7 @@ export default function QsOverviewDashboardView({
                 {rows.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={QS_OVERVIEW_COLUMNS.length}
+                      colSpan={columns.length}
                       className="border border-zinc-200 px-4 py-10 text-center text-zinc-500"
                     >
                       No saved valuations entry rows for this period yet.
@@ -271,7 +283,7 @@ export default function QsOverviewDashboardView({
                 ) : (
                   rows.map((row) => (
                     <tr key={`${row.dayId}-${row.id}`}>
-                      {QS_OVERVIEW_COLUMNS.map((column) => (
+                      {columns.map((column) => (
                         <td
                           key={column.key}
                           className={`border border-zinc-200 px-3 py-3 ${
@@ -294,38 +306,29 @@ export default function QsOverviewDashboardView({
               {rows.length > 0 ? (
                 <tfoot>
                   <tr className="bg-zinc-50 font-semibold">
-                    <td colSpan={3} className="border border-zinc-200 px-3 py-3">
-                      Totals
-                    </td>
-                    <td className="border border-zinc-200 px-3 py-3 text-right tabular-nums">
-                      {formatQsOverviewCell("production", totals.production)}
-                    </td>
-                    <td className="border border-zinc-200 px-3 py-3" />
-                    <td className="border border-zinc-200 px-3 py-3 text-right tabular-nums">
-                      {formatQsOverviewCell("allowableCost", totals.allowableCost)}
-                    </td>
-                    <td className="border border-zinc-200 px-3 py-3" />
-                    <td className="border border-zinc-200 px-3 py-3 text-right tabular-nums">
-                      {formatQsOverviewCell("billCost", totals.billCost)}
-                    </td>
-                    <td className="border border-zinc-200 px-3 py-3" />
-                    <td className="border border-zinc-200 px-3 py-3 text-right tabular-nums">
-                      {formatQsOverviewCell("actualCost", totals.actualCost)}
-                    </td>
-                    <td
-                      className={`border border-zinc-200 px-3 py-3 text-right tabular-nums ${marginToneClassFromPercent(
-                        totals.marginPercent
-                      )}`}
-                    >
-                      {formatQsOverviewCell("margin", totals.margin)}
-                    </td>
-                    <td
-                      className={`border border-zinc-200 px-3 py-3 text-right tabular-nums ${marginToneClassFromPercent(
-                        totals.marginPercent
-                      )}`}
-                    >
-                      {formatQsOverviewCell("marginPercent", totals.marginPercent)}
-                    </td>
+                    {columns.map((column, index) => {
+                      if (index === 0) {
+                        return (
+                          <td key={column.key} colSpan={3} className="border border-zinc-200 px-3 py-3">
+                            Totals
+                          </td>
+                        )
+                      }
+                      if (index < 3) return null
+                      const totaled = ["production", "allowableCost", "billCost", "actualCost", "margin", "marginPercent"].includes(column.key)
+                      return (
+                        <td
+                          key={column.key}
+                          className={`border border-zinc-200 px-3 py-3 text-right tabular-nums ${
+                            column.key === "margin" || column.key === "marginPercent"
+                              ? marginToneClassFromPercent(totals.marginPercent)
+                              : ""
+                          }`}
+                        >
+                          {totaled ? formatQsOverviewCell(column.key, totals[column.key]) : ""}
+                        </td>
+                      )
+                    })}
                   </tr>
                 </tfoot>
               ) : null}

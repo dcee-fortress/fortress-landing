@@ -24,8 +24,11 @@ import {
   RATE_BUILD_UP_COLUMNS,
   RATE_BUILD_UP_TEXT_KEYS,
   RATE_COLUMN_KEYS,
+  rateBuildUpColumnsForMode,
   rateBuildUpRowsFillScore,
   readActualCostAnalysisRows,
+  readRateBuildUpMode,
+  saveRateBuildUpMode,
   resolveActualCostAnalysisRow,
   resolveGrandTotalRow,
   saveActualCostAnalysisRows,
@@ -56,7 +59,16 @@ import { getRateAnalysisHubHref } from "@/lib/rateAnalysis"
 import { applyZimBuildSuggestionToRow } from "@/lib/zimBuildQs"
 
 function computedDisplay(row, key) {
-  if (key === "fuelCost" || key === "plantCost" || key === "totalCost" || key === "laborCost" || key === "materialCost") {
+  if (
+    key === "fuelCost" ||
+    key === "plantCost" ||
+    key === "totalCost" ||
+    key === "laborCost" ||
+    key === "materialCost" ||
+    key === "actualCost" ||
+    key === "billCost" ||
+    key === "allowableCost"
+  ) {
     if (row[key] === null || row[key] === undefined) {
       if (key === "laborCost" && row.resolvedLaborCost != null) {
         return formatMaterialCurrencyAmount(row.resolvedLaborCost)
@@ -147,6 +159,7 @@ function RateBuildUpTableRow({
   rowIndex,
   resolved,
   active,
+  columns,
   renderCell,
   onDelete,
   onContextMenu,
@@ -171,7 +184,7 @@ function RateBuildUpTableRow({
                 : "bg-white"
         }`}
       >
-        {RATE_BUILD_UP_COLUMNS.map((column) => (
+        {(columns ?? RATE_BUILD_UP_COLUMNS).map((column) => (
           <td
             key={column.key}
             className={`px-3 py-3 align-top whitespace-normal break-words [overflow-wrap:anywhere] ${
@@ -205,6 +218,8 @@ function RateBuildUpTableRow({
 
 export default function ActualCostAnalysisView({ projectId, projectName, onClose }) {
   const [rows, setRows] = useState([])
+  const [contractMode, setContractMode] = useState("main")
+  const columns = useMemo(() => rateBuildUpColumnsForMode(contractMode), [contractMode])
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [contextMenu, setContextMenu] = useState(null)
   const [tableEpoch, setTableEpoch] = useState(0)
@@ -319,6 +334,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
 
   useEffect(() => {
     clearUndo()
+    setContractMode(readRateBuildUpMode(projectId))
     const load = ({ fromBoq = false } = {}) => {
       // A reload from storage still has the previous figure until the debounced save lands.
       if (pendingEditRef.current && rowsRef.current.length > 0) return
@@ -490,6 +506,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       projectName,
       rows: resolvedSource,
       mode,
+      columns,
       templateElement: templateCaptureRef.current,
       filledRowIds,
     })
@@ -930,8 +947,11 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
         column.key === "materialCost" ||
         column.key === "totalCost" ||
         column.key === "rate" ||
+        column.key === "actualCost" ||
         column.key === "billRate" ||
-        column.key === "allowableRate"
+        column.key === "billCost" ||
+        column.key === "allowableRate" ||
+        column.key === "allowableCost"
       ) {
         return (
           <div
@@ -1017,6 +1037,27 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const next = contractMode === "sub" ? "main" : "sub"
+                saveRateBuildUpMode(projectId, next)
+                setContractMode(next)
+                syncBoqRatesFromBuildUp(projectId)
+              }}
+              title={
+                contractMode === "sub"
+                  ? "Subcontractor mode. Margin uses allowable cost. Click for main contractor mode."
+                  : "Main contractor mode. Margin uses bill cost. Click for subcontractor mode."
+              }
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-semibold transition ${
+                contractMode === "sub"
+                  ? "border-amber-700 bg-amber-50 text-amber-950 hover:bg-amber-100"
+                  : "border-emerald-800 bg-emerald-50 text-emerald-950 hover:bg-emerald-100"
+              }`}
+            >
+              {contractMode === "sub" ? "Subcontractor mode" : "Main contractor mode"}
+            </button>
             {rows.length > 0 ? (
               <>
                 <button
@@ -1094,7 +1135,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
             <table className="w-full min-w-[2100px] border-collapse text-sm">
               <thead className="sticky top-0 z-20">
                 <tr className="border-b-2 border-zinc-900 bg-zinc-900 text-left text-white">
-                  {RATE_BUILD_UP_COLUMNS.map((column) => (
+                  {columns.map((column) => (
                     <th
                       key={column.key}
                       className={`sticky top-0 z-20 bg-zinc-900 px-3 py-3 font-semibold ${column.align === "left" ? "text-left" : "text-right"}`}
@@ -1115,6 +1156,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
                     rowIndex={rowIndex}
                     resolved={resolvedRows[rowIndex]}
                     active={row.id === activeRowId}
+                    columns={columns}
                     renderCell={renderCell}
                     onDelete={deleteRow}
                     onContextMenu={(index, x, y) => setContextMenu({ rowIndex: index, x, y })}
@@ -1128,9 +1170,11 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
 
         <p className="shrink-0 border-t border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-600 sm:px-5">
           Plant cost = fuel cost + plant hire. Material cost = material qty × unit price. Total cost =
-          labour + plant + material. Actual rate = Total ÷ Daily production. Use + for plant rows;
-          rates sit on Grand total. Copy / paste opens saved BOQ files — copy a row, then
-          right-click in your template → Replace row.
+          labour + plant + material. Actual cost is that total. Bill cost = bill rate × daily production.
+          {contractMode === "sub"
+            ? " Allowable rate = Allowable % × bill rate. Allowable cost = Allowable % × bill cost. Margin = allowable cost − actual cost."
+            : " Main contractor margin = bill cost − actual cost. Allowable columns stay hidden in this mode."}{" "}
+          Use + for plant rows; rates sit on Grand total.
         </p>
       </div>
 

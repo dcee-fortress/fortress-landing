@@ -509,6 +509,7 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
       </section>
 
       <BoqViewerModal
+        projectId={projectId}
         boq={viewBoq}
         initialItemId={focusBoqItemId}
         onClose={() => {

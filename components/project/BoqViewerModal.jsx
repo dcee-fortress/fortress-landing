@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import ActivityBillSearch, { scrollToActivityRow } from "@/components/project/ActivityBillSearch"
 import Icon from "@/components/icon/icon"
+import { readRateBuildUpMode } from "@/lib/actualCostAnalysis"
 import { formatBoqRate, parseBoqRateInput } from "@/lib/boqData"
 import { calculateBoqBillCost } from "@/lib/boqBillCost.mjs"
 import { billNumberForBoqItem } from "@/lib/boqNumberedRows"
@@ -35,6 +36,12 @@ function draftCost(item) {
   return calculateBoqBillCost(rate, quantity) ?? ""
 }
 
+function draftActualCost(item) {
+  const rate = parseBoqRateInput(item?.actualRate)
+  const quantity = parseBoqRateInput(item?.quantity)
+  return calculateBoqBillCost(rate, quantity) ?? ""
+}
+
 function draftAllowableCost(item) {
   const rate = parseBoqRateInput(item?.allowableRate)
   const quantity = parseBoqRateInput(item?.quantity)
@@ -49,6 +56,7 @@ function draftFromBoq(boq) {
     itemNo: billNumberForBoqItem(item),
     quantity: item.quantity ?? "",
     allowableRate: item.allowableRate ?? "",
+    actualRate: item.actualRate ?? "",
     billRate: item.billRate ?? "",
     rate: item.billRate ?? "",
     cost: draftCost(item),
@@ -57,7 +65,7 @@ function draftFromBoq(boq) {
 
 function boqDraftKey(boq) {
   return `${boq.id}-${(boq.items ?? [])
-    .map((item) => `${item.id}:${item.itemName}:${item.unit ?? ""}:${item.quantity ?? ""}:${item.allowableRate ?? ""}:${item.billRate ?? ""}:${item.cost ?? ""}`)
+    .map((item) => `${item.id}:${item.itemName}:${item.unit ?? ""}:${item.quantity ?? ""}:${item.actualRate ?? ""}:${item.allowableRate ?? ""}:${item.billRate ?? ""}:${item.cost ?? ""}`)
     .join("|")}`
 }
 
@@ -76,6 +84,7 @@ function normalizeDraftItems(draftItems) {
         itemNo: String(item.itemNo ?? "").trim(),
         quantity,
         allowableRate,
+        actualRate: item.actualRate === "N/A" ? "N/A" : parseBoqRateInput(item.actualRate),
         billRate,
         rate,
         cost,
@@ -92,11 +101,32 @@ function normalizeDraftItems(draftItems) {
     })
 }
 
-function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPdf, initialItemId = "" }) {
+function BoqViewerModalContent({
+  boq,
+  projectId = "",
+  editable = true,
+  onClose,
+  onSave,
+  onViewPdf,
+  initialItemId = "",
+}) {
   const [draftItems, setDraftItems] = useState(() => draftFromBoq(boq))
   const [saveError, setSaveError] = useState("")
   const [activeItemId, setActiveItemId] = useState("")
+  const [contractMode, setContractMode] = useState(() =>
+    readRateBuildUpMode(projectId || boq?.projectId)
+  )
   const tableScrollRef = useRef(null)
+  const subcontractor = contractMode === "sub"
+  useEffect(() => {
+    const ownerId = projectId || boq?.projectId
+    const onMode = (event) => {
+      if (event.detail?.projectId && ownerId && event.detail.projectId !== ownerId) return
+      setContractMode(event.detail?.mode === "sub" ? "sub" : "main")
+    }
+    window.addEventListener("rodcroft-rate-build-up-mode", onMode)
+    return () => window.removeEventListener("rodcroft-rate-build-up-mode", onMode)
+  }, [projectId, boq?.projectId])
   useEffect(() => {
     if (!initialItemId) return undefined
     setActiveItemId(initialItemId)
@@ -188,7 +218,9 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
             </h2>
             <p className="mt-1 text-sm text-zinc-500">
               {editable
-                ? "Edit descriptions, unit, and quantity. Description edits update Rate build up and every page using that activity. Bill rate and allowable rate come from Rate build up. Bill cost = bill rate × quantity. Allowable cost = allowable rate × quantity."
+                ? subcontractor
+                  ? "Edit descriptions, unit, and quantity. Actual rate, bill rate, and allowable rate come from Rate build up. Actual cost = actual rate × quantity. Bill cost = bill rate × quantity. Allowable rate = Allowable % × bill rate. Allowable cost = Allowable % × bill cost."
+                  : "Main contractor mode. Edit descriptions, unit, and quantity. Actual rate and bill rate come from Rate build up. Actual cost = actual rate × quantity. Bill cost = bill rate × quantity."
                 : null}
               {boq.fileName ? `${editable ? " " : ""}${boq.fileName} · ` : ""}
               {draftItems.length} item{draftItems.length === 1 ? "" : "s"}
@@ -237,10 +269,10 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
                   BOQ quantity
                 </th>
                 <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
-                  Allowable rate
+                  Actual rate
                 </th>
                 <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
-                  Allowable cost
+                  Actual cost
                 </th>
                 <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
                   Bill rate
@@ -248,6 +280,16 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
                 <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
                   Bill cost
                 </th>
+                {subcontractor ? (
+                  <>
+                    <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
+                      Allowable rate
+                    </th>
+                    <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
+                      Allowable cost
+                    </th>
+                  </>
+                ) : null}
                 {editable && onSave ? (
                   <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)] w-24">
                     Delete
@@ -330,13 +372,13 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
                   </td>
                   <td className="border border-zinc-200 px-2 py-1.5 align-top whitespace-normal break-words">
                     <span className="block whitespace-pre-wrap break-words px-1 text-right tabular-nums text-zinc-900">
-                      {formatBoqRate(item.allowableRate)}
+                      {formatBoqRate(item.actualRate)}
                     </span>
                   </td>
                   <td className="border border-zinc-200 px-2 py-1.5 align-top whitespace-normal break-words">
                     <span className="block whitespace-pre-wrap break-words px-1 text-right tabular-nums text-zinc-900">
                       {(() => {
-                        const liveCost = draftAllowableCost(item)
+                        const liveCost = draftActualCost(item)
                         return liveCost === "" || liveCost == null ? "—" : formatBoqRate(liveCost)
                       })()}
                     </span>
@@ -354,6 +396,23 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
                       })()}
                     </span>
                   </td>
+                  {subcontractor ? (
+                    <>
+                      <td className="border border-zinc-200 px-2 py-1.5 align-top whitespace-normal break-words">
+                        <span className="block whitespace-pre-wrap break-words px-1 text-right tabular-nums text-zinc-900">
+                          {formatBoqRate(item.allowableRate)}
+                        </span>
+                      </td>
+                      <td className="border border-zinc-200 px-2 py-1.5 align-top whitespace-normal break-words">
+                        <span className="block whitespace-pre-wrap break-words px-1 text-right tabular-nums text-zinc-900">
+                          {(() => {
+                            const liveCost = draftAllowableCost(item)
+                            return liveCost === "" || liveCost == null ? "—" : formatBoqRate(liveCost)
+                          })()}
+                        </span>
+                      </td>
+                    </>
+                  ) : null}
                   {editable && onSave ? (
                     <td className="border border-zinc-200 px-2 py-1.5 align-top text-right">
                       <button
@@ -438,6 +497,7 @@ function BoqViewerModalContent({ boq, editable = true, onClose, onSave, onViewPd
 
 export default function BoqViewerModal({
   boq,
+  projectId = "",
   editable = true,
   onClose,
   onSave,
@@ -450,6 +510,7 @@ export default function BoqViewerModal({
     <BoqViewerModalContent
       key={boqDraftKey(boq)}
       boq={boq}
+      projectId={projectId}
       editable={editable}
       onClose={onClose}
       onSave={onSave}
