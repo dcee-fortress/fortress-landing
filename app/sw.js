@@ -137,6 +137,12 @@ function isDeviceOffline() {
 }
 
 /**
+ * A restarted PC often still says "online" when there is no internet.
+ * Until a fetch actually succeeds, open the saved screen instead of waiting.
+ */
+let networkReachable = false
+
+/**
  * Exact page match only. Never substitute project home / another QS page for a
  * different route — that made Head QS / fuel schedule "not open".
  */
@@ -387,6 +393,20 @@ async function savedDocument(request) {
   return offlineDocument(url.pathname)
 }
 
+async function refreshStoredPage(request, pathKey) {
+  try {
+    const response = await fetchWithTimeout(request, NETWORK_TIMEOUT_MS)
+    if (response?.ok) {
+      networkReachable = true
+      await putPageCache(pathKey, new URL(pathKey, self.location.origin).href, response.clone())
+      return
+    }
+  } catch {
+    /* still no internet */
+  }
+  networkReachable = false
+}
+
 async function handleNavigationRequest({ request, event }) {
   const url = new URL(request.url)
   if (
@@ -398,38 +418,36 @@ async function handleNavigationRequest({ request, event }) {
   const pathKey = url.pathname
   event?.preloadResponse?.catch(() => {})
 
-  // Airplane mode opens the saved app at once. A phone that still says "online"
-  // with no data must not sit on a dead request or replace the saved page.
-  if (isDeviceOffline()) return savedDocument(request)
+  const cached = await matchCachedPage(pathKey)
+
+  // Restarted with no internet: the saved screen opens at once, with the last figures.
+  if (isDeviceOffline() || !networkReachable) {
+    if (cached) {
+      if (!isDeviceOffline()) event?.waitUntil?.(refreshStoredPage(request, pathKey))
+      return cached
+    }
+    if (isDeviceOffline()) return savedDocument(request)
+  }
 
   const store = (response) => {
     event?.waitUntil?.(putPageCache(pathKey, new URL(pathKey, url.origin).href, response.clone()))
   }
 
   try {
-    const response = await fetchWithTimeout(request, NETWORK_TIMEOUT_MS)
+    const response = await fetchWithTimeout(request, cached ? 12000 : NETWORK_TIMEOUT_MS)
     if (response) {
-      if (response.ok) store(response)
+      if (response.ok) {
+        networkReachable = true
+        store(response)
+      }
       return response
     }
   } catch {
-    /* no connection yet */
+    networkReachable = false
   }
 
-  // Same page only. A different saved screen is why the click looked like it did nothing.
-  const exact = await matchCachedPage(pathKey)
-  if (exact) return exact
-
-  try {
-    const response = await fetchWithTimeout(request, NETWORK_TIMEOUT_MS)
-    if (response) {
-      if (response.ok) store(response)
-      return response
-    }
-  } catch {
-    /* still nothing on the network */
-  }
-  if (isDeviceOffline()) return savedDocument(request)
+  if (cached) return cached
+  if (isDeviceOffline() || !networkReachable) return savedDocument(request)
   return new Response("This page did not open. Check the connection and try again.", {
     status: 504,
     headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
@@ -502,7 +520,23 @@ async function handleRscRequest({ request, event }) {
   const offline = isDeviceOffline()
   const cache = await caches.open(RSC_CACHE)
 
-  if (offline) {
+  if (isRouterPrefetch(request)) {
+    try {
+      const response = await fetchWithTimeout(request, 8000)
+      if (response?.ok) {
+        networkReachable = true
+        event?.waitUntil?.(Promise.all([putRsc(cache, request, response.clone()), cacheDocumentHtml(request)]))
+        return response
+      }
+    } catch {
+      /* a prefetch must not block the open screen */
+    }
+    const cached = await matchRsc(cache, request)
+    if (cached) return cached
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
+  }
+
+  if (offline || !networkReachable) {
     const cached = await matchRsc(cache, request)
     if (cached) return cached
     return savedRscOrDocument(request, event)
@@ -512,28 +546,17 @@ async function handleRscRequest({ request, event }) {
     const response = await fetchWithTimeout(request, NETWORK_TIMEOUT_MS)
     if (response) {
       if (response.ok) {
+        networkReachable = true
         event?.waitUntil?.(Promise.all([putRsc(cache, request, response.clone()), cacheDocumentHtml(request)]))
       }
       return response
     }
   } catch {
-    /* try the saved screen, then the network once more */
+    networkReachable = false
   }
 
   const cached = await matchRsc(cache, request)
   if (cached) return cached
-
-  try {
-    const response = await fetchWithTimeout(request, NETWORK_TIMEOUT_MS)
-    if (response) {
-      if (response.ok) {
-        event?.waitUntil?.(Promise.all([putRsc(cache, request, response.clone()), cacheDocumentHtml(request)]))
-      }
-      return response
-    }
-  } catch {
-    /* offline fallback below */
-  }
   return savedRscOrDocument(request, event)
 }
 
@@ -542,12 +565,7 @@ function savedRscOrDocument(request, event) {
   if (isRouterPrefetch(request)) {
     return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
   }
-  // Online: let Next load the real document. Telling the window to open a saved
-  // page here marked the app offline and bounced the click back to the screen
-  // that was already open.
-  if (!isDeviceOffline()) {
-    return new Response("", { status: 504, headers: { "Cache-Control": "no-store" } })
-  }
+  // The soft request failed. Open the saved HTML for that same screen.
   event?.waitUntil?.(openCachedDocumentFromClient(request))
   return new Response("", { status: 504, headers: { "Cache-Control": "no-store" } })
 }
@@ -603,6 +621,33 @@ const serwist = new Serwist({
       },
     ],
   },
+})
+
+self.addEventListener("message", (event) => {
+  if (event.data?.type !== "rodcroft-probe") return
+  event.waitUntil(
+    (async () => {
+      let ok = false
+      try {
+        const response = await fetchWithTimeout(
+          new Request(`${self.location.origin}/manifest.webmanifest?probe=${Date.now()}`, {
+            cache: "no-store",
+            credentials: "same-origin",
+          }),
+          4000
+        )
+        ok = Boolean(response?.ok)
+      } catch {
+        ok = false
+      }
+      networkReachable = ok
+      try {
+        event.source?.postMessage({ type: "rodcroft-probe-result", ok })
+      } catch {
+        /* the page may already be closing */
+      }
+    })()
+  )
 })
 
 self.addEventListener("activate", (event) => {

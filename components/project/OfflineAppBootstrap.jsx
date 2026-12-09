@@ -46,9 +46,34 @@ export default function OfflineAppBootstrap() {
       try {
         if (window.location.pathname.startsWith("/project/")) {
           window.sessionStorage.setItem("rodcroft-last-path", window.location.pathname)
+          window.localStorage.setItem("rodcroft-last-path", window.location.pathname)
         }
       } catch {
         /* ignore */
+      }
+    }
+    const restoreLastScreen = () => {
+      try {
+        if (window.sessionStorage.getItem("rodcroft-restored-last") === "1") return
+        const last = window.localStorage.getItem("rodcroft-last-path") || ""
+        const here = window.location.pathname
+        const hereProject = here.match(/^\/project\/([^/]+)$/)
+        const lastProject = last.match(/^\/project\/([^/]+)/)
+        if (!hereProject || !lastProject || hereProject[1] !== lastProject[1]) return
+        if (!last.startsWith(`${here}/`)) return
+        window.sessionStorage.setItem("rodcroft-restored-last", "1")
+        window.location.replace(last)
+      } catch {
+        /* stay on the saved home */
+      }
+    }
+    const probeNetwork = () => {
+      const worker = navigator.serviceWorker?.controller
+      if (!worker) return
+      try {
+        worker.postMessage({ type: "rodcroft-probe" })
+      } catch {
+        /* the worker is not ready yet */
       }
     }
     const syncIfOnline = () => {
@@ -57,7 +82,9 @@ export default function OfflineAppBootstrap() {
       syncOfflineEditsWhenOnline()
     }
     const onVisible = () => {
-      if (document.visibilityState === "visible") syncIfOnline()
+      if (document.visibilityState !== "visible") return
+      probeNetwork()
+      syncIfOnline()
     }
     const onOnline = () => {
       markNetworkUsable()
@@ -66,11 +93,22 @@ export default function OfflineAppBootstrap() {
     const onOffline = () => {
       markNetworkUnusable()
       refresh()
+      restoreLastScreen()
     }
     const onSwMessage = (event) => {
       const data = event?.data
-      if (!data || data.type !== "rodcroft-open-cached-page") return
-      markNetworkUnusable()
+      if (!data) return
+      if (data.type === "rodcroft-probe-result") {
+        if (data.ok) {
+          markNetworkUsable()
+          syncOfflineEditsWhenOnline()
+        } else {
+          restoreLastScreen()
+        }
+        refresh()
+        return
+      }
+      if (data.type !== "rodcroft-open-cached-page") return
       const path = String(data.path || "")
       if (!path.startsWith("/")) return
       const here = `${window.location.pathname}${window.location.search}`
@@ -79,7 +117,10 @@ export default function OfflineAppBootstrap() {
     }
     refresh()
     rememberPath()
+    if (typeof navigator !== "undefined" && navigator.onLine === false) restoreLastScreen()
     syncIfOnline()
+    const probeTimer = window.setInterval(probeNetwork, 20000)
+    window.setTimeout(probeNetwork, 600)
     window.addEventListener("online", onOnline)
     window.addEventListener("offline", onOffline)
     navigator.serviceWorker?.addEventListener("message", onSwMessage)
@@ -87,6 +128,7 @@ export default function OfflineAppBootstrap() {
     window.addEventListener("popstate", rememberPath)
     document.addEventListener("visibilitychange", onVisible)
     return () => {
+      window.clearInterval(probeTimer)
       window.removeEventListener("online", onOnline)
       window.removeEventListener("offline", onOffline)
       navigator.serviceWorker?.removeEventListener("message", onSwMessage)
