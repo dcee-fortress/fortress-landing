@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import ActivityBillSearch, { scrollToActivityRow } from "@/components/project/ActivityBillSearch"
 import EntryUndoButton from "@/components/project/EntryUndoButton"
@@ -154,6 +154,7 @@ function shouldShowColumn(row, columnKey, rows) {
   return true
 }
 
+const RateBuildUpTableRow = memo(
 function RateBuildUpTableRow({
   row,
   rowIndex,
@@ -214,7 +215,14 @@ function RateBuildUpTableRow({
         </td>
       </tr>
     )
-}
+},
+(prev, next) =>
+  prev.row === next.row &&
+  prev.resolved === next.resolved &&
+  prev.active === next.active &&
+  prev.columns === next.columns &&
+  prev.rowIndex === next.rowIndex
+)
 
 export default function ActualCostAnalysisView({ projectId, projectName, onClose }) {
   const [rows, setRows] = useState([])
@@ -234,6 +242,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const exitHref = getRateAnalysisHubHref(projectId)
   const persistTimerRef = useRef(0)
   const syncBoqTimerRef = useRef(0)
+  const paintFrameRef = useRef(0)
   const rowsRef = useRef(rows)
   const pendingEditRef = useRef(false)
   const editGenerationRef = useRef(0)
@@ -258,18 +267,29 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     window.clearTimeout(persistTimerRef.current)
     window.clearTimeout(syncBoqTimerRef.current)
     rowsRef.current = next
-    // The typed figure is stored on this device immediately, including while offline.
-    flushPersist(next, { syncBoq: immediate, remember: true })
     if (immediate) {
+      flushPersist(next, { syncBoq: true, remember: true })
       pendingEditRef.current = false
       return
     }
+    // Let the typed letter paint before the full table is written to storage.
     const generation = editGenerationRef.current
     persistTimerRef.current = window.setTimeout(() => {
-      syncBoqRatesFromBuildUp(projectId)
+      flushPersist(rowsRef.current, { syncBoq: false, remember: true })
       if (editGenerationRef.current === generation) pendingEditRef.current = false
-    }, 700)
+    }, 200)
+    syncBoqTimerRef.current = window.setTimeout(() => {
+      syncBoqRatesFromBuildUp(projectId)
+    }, 800)
   }, [flushPersist, projectId])
+
+  const schedulePaint = useCallback(() => {
+    if (paintFrameRef.current) return
+    paintFrameRef.current = window.requestAnimationFrame(() => {
+      paintFrameRef.current = 0
+      setRows(rowsRef.current)
+    })
+  }, [])
 
   const handleSave = useCallback(async () => {
     setSaving(true)
@@ -308,6 +328,10 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       // Flush pending saves — never drop the last edit on close.
       window.clearTimeout(persistTimerRef.current)
       window.clearTimeout(syncBoqTimerRef.current)
+      if (paintFrameRef.current) {
+        window.cancelAnimationFrame(paintFrameRef.current)
+        paintFrameRef.current = 0
+      }
       if (rowsRef.current?.length) {
         flushPersist(rowsRef.current, { syncBoq: true, remember: true })
       }
@@ -462,12 +486,25 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     return rows.map((row) => {
       if (isGrandTotalRow(row)) {
         const group = groupCostRows(rows, row.parentId)
-        const signature = group
-          .map(
-            (item) =>
-              `${item.id}:${item.fuelAllocated}:${item.fuelPrice}:${item.plantHire}:${item.laborCost}:${item.materialQty}:${item.unitPrice}:${item.production}:${item.overheads}:${item.profit}:${item.allowablePercentage}`
-          )
-          .join("|")
+        // Production, overheads, profit and allowable % are typed on the grand total.
+        // They have to be part of the signature or the rates stay on the last cached answer.
+        const signature = [
+          row.production,
+          row.productionFormula,
+          row.overheads,
+          row.overheadsFormula,
+          row.profit,
+          row.profitFormula,
+          row.allowablePercentage,
+          row.allowablePercentageFormula,
+          row.unit,
+          group
+            .map(
+              (item) =>
+                `${item.id}:${item.fuelAllocated}:${item.fuelAllocatedFormula}:${item.fuelPrice}:${item.fuelPriceFormula}:${item.plantHire}:${item.plantHireFormula}:${item.laborCost}:${item.laborCostFormula}:${item.materialQty}:${item.materialQtyFormula}:${item.unitPrice}:${item.unitPriceFormula}:${item.production}:${item.overheads}:${item.profit}:${item.allowablePercentage}`
+            )
+            .join("|"),
+        ].join("||")
         const cached = cache.get(row.id)
         if (cached?.signature === signature) return cached.resolved
         const resolved = resolveGrandTotalRow(row, group)
@@ -574,8 +611,8 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     )
     rowsRef.current = next
     persistRows(next)
-    // Paint the new figure and the costs that come from it in this same update.
-    setRows(next)
+    // Paint the letter in the cell first, then the rates on the next frame.
+    schedulePaint()
   }
 
   const addActivityRow = () => {
