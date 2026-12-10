@@ -243,6 +243,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const persistTimerRef = useRef(0)
   const syncBoqTimerRef = useRef(0)
   const paintFrameRef = useRef(0)
+  const descriptionRenameRef = useRef({ timer: 0, meta: null })
   const rowsRef = useRef(rows)
   const pendingEditRef = useRef(false)
   const editGenerationRef = useRef(0)
@@ -291,6 +292,43 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     })
   }, [])
 
+  const flushDescriptionRename = useCallback(() => {
+    const pending = descriptionRenameRef.current
+    window.clearTimeout(pending.timer)
+    pending.timer = 0
+    const meta = pending.meta
+    pending.meta = null
+    if (!meta) return
+    const to = String(meta.latest ?? "").trim()
+    if (!meta.from || !to) return
+    if (normalizeBoqDescription(meta.from) === normalizeBoqDescription(to)) return
+    renameActivityDescriptionEverywhere(projectId, {
+      oldDescription: meta.from,
+      newDescription: to,
+      boqId: meta.boqId,
+      boqItemId: meta.boqItemId,
+      skipRateBuildUp: true,
+    })
+  }, [projectId])
+
+  const scheduleDescriptionRename = useCallback((row, nextText) => {
+    const pending = descriptionRenameRef.current
+    if (!pending.meta || pending.meta.id !== row.id) {
+      if (pending.meta) flushDescriptionRename()
+      pending.meta = {
+        id: row.id,
+        from: String(row.activityDescription ?? "").trim(),
+        boqId: row.boqId || "",
+        boqItemId: row.boqItemId || "",
+        latest: nextText,
+      }
+    } else {
+      pending.meta.latest = nextText
+    }
+    window.clearTimeout(pending.timer)
+    pending.timer = window.setTimeout(flushDescriptionRename, 500)
+  }, [flushDescriptionRename])
+
   const handleSave = useCallback(async () => {
     setSaving(true)
     setSavedMessage("")
@@ -332,14 +370,16 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
         window.cancelAnimationFrame(paintFrameRef.current)
         paintFrameRef.current = 0
       }
+      flushDescriptionRename()
       if (rowsRef.current?.length) {
         flushPersist(rowsRef.current, { syncBoq: true, remember: true })
       }
     }
-  }, [flushPersist])
+  }, [flushPersist, flushDescriptionRename])
 
   useEffect(() => {
     const flush = () => {
+      flushDescriptionRename()
       if (!rowsRef.current?.length) return
       flushPersist(rowsRef.current, { syncBoq: true, remember: true })
     }
@@ -355,7 +395,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       window.removeEventListener("beforeunload", flush)
       document.removeEventListener("visibilitychange", onVisibility)
     }
-  }, [flushPersist])
+  }, [flushPersist, flushDescriptionRename])
 
   useEffect(() => {
     clearUndo()
@@ -560,44 +600,31 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     if (!entry) return
 
     if (field === "activityDescription") {
-      const previous = String(row?.activityDescription ?? "").trim()
-      const nextText = String(entry.value ?? "").trim()
-      if (!nextText || normalizeBoqDescription(previous) === normalizeBoqDescription(nextText)) {
-        return
-      }
+      const nextText = String(entry.value ?? "")
+      if (String(row?.activityDescription ?? "") === nextText) return
       pendingEditRef.current = true
       editGenerationRef.current += 1
       trackBeforeChange(rowsRef.current, `${targetIndex}:${field}`)
-      renameActivityDescriptionEverywhere(projectId, {
-        oldDescription: previous,
-        newDescription: nextText,
-        boqId: row?.boqId || "",
-        boqItemId: row?.boqItemId || "",
-        skipRateBuildUp: true,
-      })
-      setRows((current) => {
-        const at = row?.id ? current.findIndex((item) => item.id === row.id) : targetIndex
-        const parentId = current[at >= 0 ? at : targetIndex]?.id
-        const next = current.map((item, itemIndex) => {
-          if (itemIndex === (at >= 0 ? at : targetIndex)) {
-            return { ...item, activityDescription: nextText }
+      // Rename the BOQ and valuations after the letter is on screen, not on every key.
+      scheduleDescriptionRename(row, nextText)
+      const parentId = row?.id
+      const next = rowsRef.current.map((item, itemIndex) => {
+        if (itemIndex === targetIndex) return { ...item, activityDescription: nextText }
+        if (
+          parentId &&
+          (isPlantSubRow(item) || isGrandTotalRow(item)) &&
+          item.parentId === parentId
+        ) {
+          return {
+            ...item,
+            activityDescription: isGrandTotalRow(item) ? "Grand total" : nextText,
           }
-          if (
-            parentId &&
-            (isPlantSubRow(item) || isGrandTotalRow(item)) &&
-            item.parentId === parentId
-          ) {
-            return {
-              ...item,
-              activityDescription: isGrandTotalRow(item) ? "Grand total" : nextText,
-            }
-          }
-          return item
-        })
-        rowsRef.current = next
-        persistRows(next, { immediate: true })
-        return next
+        }
+        return item
       })
+      rowsRef.current = next
+      persistRows(next)
+      schedulePaint()
       return
     }
 
@@ -700,7 +727,6 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
 
     rowsRef.current = next
     setRows(next)
-    setTableEpoch((value) => value + 1)
     persistRows(next)
   }
 
