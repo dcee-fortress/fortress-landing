@@ -47,7 +47,10 @@ import {
   normalizeBoqDescription,
   updateProjectBoqItems,
 } from "@/lib/boqData"
-import { renameActivityDescriptionEverywhere } from "@/lib/boqDescriptionSync"
+import {
+  renameActivityDescriptionEverywhere,
+  syncRateBuildUpDescriptionToBoq,
+} from "@/lib/boqDescriptionSync"
 import { isFormula } from "@/lib/materialScheduleFormulas"
 import {
   formatMaterialAmount,
@@ -121,6 +124,9 @@ function groupCostRows(rows, parentId) {
 }
 
 function shouldShowColumn(row, columnKey, rows) {
+  if (row?.isBoqHeading) {
+    return columnKey === "billNo" || columnKey === "activityDescription"
+  }
   if (columnKey === "activityDescription") return true
   // Every activity keeps its bill number, including after plant rows are added.
   if (columnKey === "billNo") return !isPlantSubRow(row) && !isGrandTotalRow(row)
@@ -142,13 +148,9 @@ function shouldShowColumn(row, columnKey, rows) {
     return PLANT_COST_COLUMN_KEYS.has(columnKey)
   }
 
-  if (inPlantMode) {
-    // Keep entered rate/production cells visible on the main row as well as Grand total.
-    return (
-      columnKey === "plantName" ||
-      PLANT_COST_COLUMN_KEYS.has(columnKey) ||
-      RATE_COLUMN_KEYS.has(columnKey)
-    )
+  if (inPlantMode && !isPlantSubRow(row)) {
+    // Unit, production, and rates stay on the Grand total once plant rows exist.
+    return columnKey === "plantName" || PLANT_COST_COLUMN_KEYS.has(columnKey)
   }
 
   return true
@@ -171,7 +173,7 @@ function RateBuildUpTableRow({
       <tr
         data-row-id={row.id}
         onContextMenu={(event) => {
-          if (grand) return
+          if (grand || row.isBoqHeading) return
           event.preventDefault()
           onContextMenu(rowIndex, event.clientX, event.clientY)
         }}
@@ -180,9 +182,11 @@ function RateBuildUpTableRow({
             ? "bg-emerald-50 ring-2 ring-inset ring-emerald-500"
             : grand
               ? "bg-amber-50/70"
-              : plantSub
-                ? "bg-zinc-50/80"
-                : "bg-white"
+              : row.isBoqHeading
+                ? "bg-zinc-100"
+                : plantSub
+                  ? "bg-zinc-50/80"
+                  : "bg-white"
         }`}
       >
         {(columns ?? RATE_BUILD_UP_COLUMNS).map((column) => (
@@ -202,7 +206,7 @@ function RateBuildUpTableRow({
           </td>
         ))}
         <td className="no-print px-3 py-3 text-right align-top">
-          {grand ? null : (
+          {grand || row.isBoqHeading ? null : (
             <button
               type="button"
               onClick={() => onDelete?.(rowIndex)}
@@ -244,6 +248,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const syncBoqTimerRef = useRef(0)
   const paintFrameRef = useRef(0)
   const descriptionRenameRef = useRef({ timer: 0, meta: null })
+  const ignoreBoqEchoRef = useRef(false)
   const rowsRef = useRef(rows)
   const pendingEditRef = useRef(false)
   const editGenerationRef = useRef(0)
@@ -292,7 +297,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     })
   }, [])
 
-  const flushDescriptionRename = useCallback(() => {
+  const flushDescriptionRename = useCallback((immediate = false) => {
     const pending = descriptionRenameRef.current
     window.clearTimeout(pending.timer)
     pending.timer = 0
@@ -300,15 +305,40 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     pending.meta = null
     if (!meta) return
     const to = String(meta.latest ?? "").trim()
-    if (!meta.from || !to) return
-    if (normalizeBoqDescription(meta.from) === normalizeBoqDescription(to)) return
-    renameActivityDescriptionEverywhere(projectId, {
-      oldDescription: meta.from,
-      newDescription: to,
-      boqId: meta.boqId,
-      boqItemId: meta.boqItemId,
-      skipRateBuildUp: true,
-    })
+    if (!to) return
+    ignoreBoqEchoRef.current = true
+    try {
+      syncRateBuildUpDescriptionToBoq(projectId, {
+        boqId: meta.boqId,
+        boqItemId: meta.boqItemId,
+        billNo: meta.billNo,
+        oldDescription: meta.from,
+        description: to,
+      })
+    } finally {
+      ignoreBoqEchoRef.current = false
+    }
+    if (!meta.from || meta.from === to) return
+    const copyEverywhereElse = () => {
+      renameActivityDescriptionEverywhere(projectId, {
+        oldDescription: meta.from,
+        newDescription: to,
+        boqId: meta.boqId,
+        boqItemId: meta.boqItemId,
+        skipRateBuildUp: true,
+        skipBoq: true,
+        quiet: true,
+      })
+    }
+    if (immediate) {
+      copyEverywhereElse()
+      return
+    }
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(copyEverywhereElse, { timeout: 1500 })
+    } else {
+      window.setTimeout(copyEverywhereElse, 250)
+    }
   }, [projectId])
 
   const scheduleDescriptionRename = useCallback((row, nextText) => {
@@ -320,6 +350,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
         from: String(row.activityDescription ?? "").trim(),
         boqId: row.boqId || "",
         boqItemId: row.boqItemId || "",
+        billNo: String(row.billNo ?? "").trim(),
         latest: nextText,
       }
     } else {
@@ -370,7 +401,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
         window.cancelAnimationFrame(paintFrameRef.current)
         paintFrameRef.current = 0
       }
-      flushDescriptionRename()
+      flushDescriptionRename(true)
       if (rowsRef.current?.length) {
         flushPersist(rowsRef.current, { syncBoq: true, remember: true })
       }
@@ -379,7 +410,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
 
   useEffect(() => {
     const flush = () => {
-      flushDescriptionRename()
+      flushDescriptionRename(true)
       if (!rowsRef.current?.length) return
       flushPersist(rowsRef.current, { syncBoq: true, remember: true })
     }
@@ -429,7 +460,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
 
     load({ fromBoq: false })
     return subscribeGroveStore((key) => {
-      if (key !== BOQ_STORAGE_KEY) return
+      if (key !== BOQ_STORAGE_KEY || ignoreBoqEchoRef.current) return
       const active = document.activeElement
       const typing =
         active instanceof HTMLElement &&
@@ -608,8 +639,17 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       // Rename the BOQ and valuations after the letter is on screen, not on every key.
       scheduleDescriptionRename(row, nextText)
       const parentId = row?.id
+      const sourceDescription =
+        String(row?.boqSourceDescription ?? "").trim() ||
+        String(row?.activityDescription ?? "").trim()
       const next = rowsRef.current.map((item, itemIndex) => {
-        if (itemIndex === targetIndex) return { ...item, activityDescription: nextText }
+        if (itemIndex === targetIndex) {
+          return {
+            ...item,
+            activityDescription: nextText,
+            boqSourceDescription: sourceDescription,
+          }
+        }
         if (
           parentId &&
           (isPlantSubRow(item) || isGrandTotalRow(item)) &&
@@ -917,6 +957,11 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       if (plantSub) {
         return <span className="block px-1 text-xs text-zinc-400">└ plant</span>
       }
+      if (row.isBoqHeading) {
+        return (
+          <p className="px-1 text-sm font-semibold text-zinc-900">{row.activityDescription}</p>
+        )
+      }
       const zim = row.zimBuildSuggestion
       return (
         <div className="group relative space-y-2">
@@ -956,6 +1001,11 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     if (column.key === "billNo") {
       if (grand || plantSub) {
         return <span className="block px-2 py-1.5 text-sm text-zinc-300">—</span>
+      }
+      if (row.isBoqHeading) {
+        return (
+          <p className="px-2 py-1.5 text-sm font-semibold text-zinc-900">{row.billNo}</p>
+        )
       }
       return (
         <textarea
@@ -1049,13 +1099,26 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       )
     }
 
+    const parentForGrand = grand
+      ? rows.find((item) => item.id === row.parentId && !isPlantSubRow(item) && !isGrandTotalRow(item))
+      : null
+    const ownRaw = row[column.key]
+    const ownFormula = row[`${column.key}Formula`]
+    const grandInherits =
+      grand &&
+      RATE_COLUMN_KEYS.has(column.key) &&
+      String(ownRaw ?? "").trim() === ""
     return (
       <MaterialScheduleFormulaCell
         projectId={projectId}
         description={row.activityDescription}
         columnKey={column.key}
-        rawValue={row[column.key] ?? ""}
-        formulaValue={row[`${column.key}Formula`] ?? ""}
+        rawValue={grandInherits ? parentForGrand?.[column.key] ?? "" : ownRaw ?? ""}
+        formulaValue={
+          grandInherits && String(ownFormula ?? "").trim() === ""
+            ? parentForGrand?.[`${column.key}Formula`] ?? ""
+            : ownFormula ?? ""
+        }
         align={column.align}
         numeric={Boolean(column.numeric)}
         wrapText={RATE_BUILD_UP_TEXT_KEYS.has(column.key) || !column.numeric}

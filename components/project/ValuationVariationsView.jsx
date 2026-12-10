@@ -49,7 +49,7 @@ export default function ValuationVariationsView({
       setRows([])
       return
     }
-    setRows(mergeActualCostAnalysisWithBoq(projectId))
+    setRows(mergeActualCostAnalysisWithBoq(projectId).filter((row) => !row.isBoqHeading))
   }, [projectId, version])
 
   const resolvedRows = useMemo(() => rows.map(resolveActualCostAnalysisRow), [rows])
