@@ -246,16 +246,18 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const exitHref = getRateAnalysisHubHref(projectId)
   const persistTimerRef = useRef(0)
   const syncBoqTimerRef = useRef(0)
-  const paintFrameRef = useRef(0)
   const descriptionRenameRef = useRef({ timer: 0, meta: null })
   const ignoreBoqEchoRef = useRef(false)
   const rowsRef = useRef(rows)
   const pendingEditRef = useRef(false)
   const editGenerationRef = useRef(0)
+  const rowsEpochRef = useRef(0)
+  const paintedEpochRef = useRef(0)
   // Copy saved rows into the ref only when the user is not mid-edit.
   // A render of the previous rows must not wipe the figure just typed.
   useLayoutEffect(() => {
     if (pendingEditRef.current) return
+    if (paintedEpochRef.current !== rowsEpochRef.current) return
     rowsRef.current = rows
   }, [rows])
 
@@ -288,14 +290,6 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       syncBoqRatesFromBuildUp(projectId)
     }, 800)
   }, [flushPersist, projectId])
-
-  const schedulePaint = useCallback(() => {
-    if (paintFrameRef.current) return
-    paintFrameRef.current = window.requestAnimationFrame(() => {
-      paintFrameRef.current = 0
-      setRows(rowsRef.current)
-    })
-  }, [])
 
   const flushDescriptionRename = useCallback((immediate = false) => {
     const pending = descriptionRenameRef.current
@@ -397,10 +391,6 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       // Flush pending saves — never drop the last edit on close.
       window.clearTimeout(persistTimerRef.current)
       window.clearTimeout(syncBoqTimerRef.current)
-      if (paintFrameRef.current) {
-        window.cancelAnimationFrame(paintFrameRef.current)
-        paintFrameRef.current = 0
-      }
       flushDescriptionRename(true)
       if (rowsRef.current?.length) {
         flushPersist(rowsRef.current, { syncBoq: true, remember: true })
@@ -572,7 +562,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
           group
             .map(
               (item) =>
-                `${item.id}:${item.fuelAllocated}:${item.fuelAllocatedFormula}:${item.fuelPrice}:${item.fuelPriceFormula}:${item.plantHire}:${item.plantHireFormula}:${item.laborCost}:${item.laborCostFormula}:${item.materialQty}:${item.materialQtyFormula}:${item.unitPrice}:${item.unitPriceFormula}:${item.production}:${item.overheads}:${item.profit}:${item.allowablePercentage}`
+                `${item.id}:${item.fuelAllocated}:${item.fuelAllocatedFormula}:${item.fuelPrice}:${item.fuelPriceFormula}:${item.plantHire}:${item.plantHireFormula}:${item.laborCost}:${item.laborCostFormula}:${item.materialQty}:${item.materialQtyFormula}:${item.unitPrice}:${item.unitPriceFormula}:${item.production}:${item.productionFormula}:${item.overheads}:${item.overheadsFormula}:${item.profit}:${item.profitFormula}:${item.allowablePercentage}:${item.allowablePercentageFormula}`
             )
             .join("|"),
         ].join("||")
@@ -662,9 +652,11 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
         }
         return item
       })
+      rowsEpochRef.current += 1
+      paintedEpochRef.current = rowsEpochRef.current
       rowsRef.current = next
+      setRows(next)
       persistRows(next)
-      schedulePaint()
       return
     }
 
@@ -673,13 +665,15 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     trackBeforeChange(rowsRef.current, `${targetIndex}:${field}`)
     const next = rowsRef.current.map((item, itemIndex) =>
       itemIndex === targetIndex
-        ? { ...item, [field]: entry.value, [`${field}Formula`]: entry.formula }
+        ? { ...item, [field]: entry.value, [`${field}Formula`]: entry.formula ?? "" }
         : item
     )
+    rowsEpochRef.current += 1
+    paintedEpochRef.current = rowsEpochRef.current
     rowsRef.current = next
+    // Rates use this same row set, so the new formula's result paints with the keystroke.
+    setRows(next)
     persistRows(next)
-    // Paint the letter in the cell first, then the rates on the next frame.
-    schedulePaint()
   }
 
   const addActivityRow = () => {

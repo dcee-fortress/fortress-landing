@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo } from "react"
+import { useMemo, useRef } from "react"
+import ExportPdfButton from "@/components/project/ExportPdfButton"
 import ProjectPageClientShell from "@/components/project/ProjectPageClientShell"
 import SiteControlNav from "@/components/project/SiteControlNav"
 import { useProjectData } from "@/components/project/ProjectDataProvider"
@@ -128,13 +129,26 @@ function ProjectStatusTable({ projectId }) {
   )
 }
 
+function pdfFileName(projectName) {
+  const slug = String(projectName || "project")
+    .trim()
+    .toLowerCase()
+    .replace(/[^\w\-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+  return `${slug || "project"}-project-to-date-status.pdf`
+}
+
 export default function ProjectStatusPageClient({ projectId }) {
+  const pageRef = useRef(null)
+
   return (
     <ProjectPageClientShell projectId={projectId}>
       {(project) => (
         <div className="app-page-frame text-zinc-900">
-          <div className="app-content-shell space-y-6">
-            <header className="space-y-2">
+          <div ref={pageRef} className="app-content-shell space-y-6 bg-white">
+            <header className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-2">
               <p className="text-sm font-medium uppercase tracking-wide text-zinc-500">Site control</p>
               <h1
                 suppressHydrationWarning
@@ -145,6 +159,21 @@ export default function ProjectStatusPageClient({ projectId }) {
               <p className="max-w-3xl text-sm text-zinc-500 sm:text-base">
                 Project to date status from the BOQ and the project to date margin table.
               </p>
+              </div>
+              <ExportPdfButton
+                onClick={async () => {
+                  const { exportWidePageToPdf } = await import("@/lib/progressReportPdf")
+                  await exportWidePageToPdf(pageRef.current, pdfFileName(project.name), {
+                    mode: "download",
+                  })
+                }}
+                onShareWhatsApp={async () => {
+                  const { exportWidePageToPdf } = await import("@/lib/progressReportPdf")
+                  await exportWidePageToPdf(pageRef.current, pdfFileName(project.name), {
+                    mode: "whatsapp",
+                  })
+                }}
+              />
             </header>
             <SiteControlNav projectId={projectId} active="status" />
             <ProjectStatusTable projectId={projectId} />

@@ -51,7 +51,19 @@ export default function MaterialScheduleFormulaCell({
   const draftRef = useRef("")
   const lastEmittedRef = useRef("")
   const selectOnRevealRef = useRef(false)
-  const source = formulaValue || String(rawValue ?? "")
+  const pinnedRef = useRef(null)
+  const storedText = String(rawValue ?? "").trim()
+  const formulaText = String(formulaValue ?? "").trim()
+  const pin = pinnedRef.current
+  const pinMatchesProps =
+    pin &&
+    String(pin.formula ?? "") === formulaText &&
+    String(pin.value ?? "").trim() === storedText
+  if (pinMatchesProps) pinnedRef.current = { ...pin, applied: true }
+  const activePin = pinnedRef.current && !pinnedRef.current.applied ? pinnedRef.current : null
+  const effectiveFormula = activePin ? String(activePin.formula ?? "") : formulaText
+  const effectiveRaw = activePin ? activePin.value : rawValue
+  const source = effectiveFormula || String(effectiveRaw ?? "")
   const sourceRef = useRef(source)
   const [draft, setDraft] = useState(source)
   // null means "show the saved amount". A string is the figure the user just typed,
@@ -62,19 +74,17 @@ export default function MaterialScheduleFormulaCell({
   const [activeIndex, setActiveIndex] = useState(0)
   const [menuRect, setMenuRect] = useState(null)
 
-  const storedText = String(rawValue ?? "").trim()
-  const formulaText = String(formulaValue ?? "").trim()
-  const evaluatedFromFormula = isFormula(formulaText)
-    ? evaluateFormula(formulaText)
-    : isFormula(storedText)
-      ? evaluateFormula(storedText)
+  const evaluatedFromFormula = isFormula(effectiveFormula)
+    ? evaluateFormula(effectiveFormula)
+    : isFormula(String(effectiveRaw ?? ""))
+      ? evaluateFormula(String(effectiveRaw))
       : null
   const answerRaw =
     evaluatedFromFormula != null && evaluatedFromFormula !== ""
       ? evaluatedFromFormula
-      : isFormula(storedText)
+      : isFormula(String(effectiveRaw ?? ""))
         ? ""
-        : rawValue
+        : effectiveRaw
   const answerText = String(answerRaw ?? "").trim()
   const autoAnswer = answerText === "" ? String(fallbackDisplay ?? "").trim() : ""
   const formattedAnswer =
@@ -84,12 +94,12 @@ export default function MaterialScheduleFormulaCell({
         : String(answerRaw ?? "")
       : ""
   // A stored formula shows its own result. Never fall back to an older figure.
-  const idleValue = isFormula(formulaText)
+  const idleValue = isFormula(effectiveFormula)
     ? evaluatedFromFormula != null && evaluatedFromFormula !== ""
       ? formatDisplay
         ? formatDisplay(evaluatedFromFormula)
         : String(evaluatedFromFormula)
-      : formulaText
+      : effectiveFormula
     : formattedAnswer || autoAnswer
   const display = String(liveText !== null ? liveText : (idleValue ?? ""))
   const showAnswerWeight = numeric && Boolean(display)
@@ -166,6 +176,11 @@ export default function MaterialScheduleFormulaCell({
           : nextFormula
     }
     lastEmittedRef.current = nextFormula || String(nextValue ?? "")
+    pinnedRef.current = {
+      formula: nextFormula,
+      value: String(nextValue ?? ""),
+      applied: false,
+    }
     onChange(nextValue, nextFormula)
   }
 
@@ -252,11 +267,15 @@ export default function MaterialScheduleFormulaCell({
   const fieldHandlers = {
     onFocus: (event) => {
       focusedRef.current = true
+      if (dirtyRef.current) return
       formulaEditRef.current = false
-      dirtyRef.current = false
       onSelect?.()
-      const storedFormula =
-        [formulaText, source, sourceRef.current].find((value) => isFormula(value)) || ""
+      const pinNow = pinnedRef.current && !pinnedRef.current.applied ? pinnedRef.current : null
+      const storedFormula = pinNow
+        ? isFormula(pinNow.formula)
+          ? String(pinNow.formula)
+          : ""
+        : [effectiveFormula, source, sourceRef.current].find((value) => isFormula(value)) || ""
       // A saved formula, such as fuel allocated, shows again on the first click.
       if (showFormulaOnFocus && storedFormula) {
         draftRef.current = storedFormula
@@ -265,7 +284,7 @@ export default function MaterialScheduleFormulaCell({
         setLiveText(storedFormula)
         formulaEditRef.current = true
       } else {
-        draftRef.current = sourceRef.current
+        draftRef.current = pinNow ? String(pinNow.value ?? source) : sourceRef.current
         if (numeric && typeof event.target.select === "function") event.target.select()
       }
       setMenuOpen(false)

@@ -1,18 +1,38 @@
 "use client"
 
+import { useRef } from "react"
 import Icon from "@/components/icon/icon"
 import Link from "next/link"
+import ExportPdfButton from "@/components/project/ExportPdfButton"
 import QsOverviewDashboardView from "@/components/project/QsOverviewDashboardView"
 import SiteControlNav from "@/components/project/SiteControlNav"
 import { getProjectHomeHref } from "@/lib/projectRoutes"
 
+function pdfFileName(projectName, suffix) {
+  const slug = String(projectName || "project")
+    .trim()
+    .toLowerCase()
+    .replace(/[^\w\-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+  return `${slug || "project"}-${suffix}.pdf`
+}
+
 export default function CeoDashboardsView({ projectId, projectName }) {
+  const pageRef = useRef(null)
+
+  const exportPage = async (mode) => {
+    const { exportWidePageToPdf } = await import("@/lib/progressReportPdf")
+    await exportWidePageToPdf(pageRef.current, pdfFileName(projectName, "project-to-date"), { mode })
+  }
+
   return (
-    <div className="space-y-6">
-      <header className="space-y-2">
+    <div ref={pageRef} className="space-y-6 bg-white">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-2">
         <Link
           href={getProjectHomeHref(projectId)}
-          className="inline-flex items-center gap-1 text-sm font-medium text-zinc-500 transition hover:text-zinc-800"
+          className="no-print inline-flex items-center gap-1 text-sm font-medium text-zinc-500 transition hover:text-zinc-800"
         >
           <Icon name="arrow-left" size={16} />
           Back to project home
@@ -29,6 +49,11 @@ export default function CeoDashboardsView({ projectId, projectName }) {
           build-up. Margin % is (bill cost − actual cost) / bill cost × 100. Margin and margin % at
           15% and below are red. Above 15% is green.
         </p>
+        </div>
+        <ExportPdfButton
+          onClick={() => exportPage("download")}
+          onShareWhatsApp={() => exportPage("whatsapp")}
+        />
       </header>
 
       <SiteControlNav projectId={projectId} active="valuations" />
