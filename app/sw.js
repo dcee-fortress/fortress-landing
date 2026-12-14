@@ -420,26 +420,22 @@ async function handleNavigationRequest({ request, event }) {
 
   const cached = await matchCachedPage(pathKey)
 
-  // Restarted with no internet: the saved screen opens at once, with the last figures.
-  if (isDeviceOffline() || !networkReachable) {
-    if (cached) {
-      if (!isDeviceOffline()) event?.waitUntil?.(refreshStoredPage(request, pathKey))
-      return cached
-    }
-    if (isDeviceOffline()) return savedDocument(request)
+  // No connection: the saved screen opens at once, with the last figures.
+  if (isDeviceOffline()) {
+    if (cached) return cached
+    return savedDocument(request)
   }
 
   const store = (response) => {
     event?.waitUntil?.(putPageCache(pathKey, new URL(pathKey, url.origin).href, response.clone()))
   }
 
+  // Online: show the page that was just pushed. The saved copy is only the fallback.
   try {
     const response = await fetchWithTimeout(request, cached ? 12000 : NETWORK_TIMEOUT_MS)
-    if (response) {
-      if (response.ok) {
-        networkReachable = true
-        store(response)
-      }
+    if (response?.ok) {
+      networkReachable = true
+      store(response)
       return response
     }
   } catch {
@@ -536,7 +532,7 @@ async function handleRscRequest({ request, event }) {
     return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
   }
 
-  if (offline || !networkReachable) {
+  if (offline) {
     const cached = await matchRsc(cache, request)
     if (cached) return cached
     return savedRscOrDocument(request, event)

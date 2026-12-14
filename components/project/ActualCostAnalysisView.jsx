@@ -238,6 +238,8 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const [tableEpoch, setTableEpoch] = useState(0)
   const [savedMessage, setSavedMessage] = useState("")
   const [saving, setSaving] = useState(false)
+  const [exportingExcel, setExportingExcel] = useState(false)
+  const [exportingProduction, setExportingProduction] = useState(false)
   const [activeRowId, setActiveRowId] = useState("")
   const tableScrollRef = useRef(null)
   const { canUndo, trackBeforeChange, endEditSession, undo, clear: clearUndo } = useEntryUndo({
@@ -439,11 +441,10 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       )
       rowsRef.current = merged
       setRows(merged)
-      // Save the bill order. A shorter list is the same bill with the duplicate rows removed.
+      // Save the bill order only when the refresh did not drop figures the user already entered.
       const storedScore = rateBuildUpRowsFillScore(stored)
       const mergedScore = rateBuildUpRowsFillScore(merged)
-      const droppedDuplicates = merged.length > 0 && merged.length < stored.length
-      if (merged.length > 0 && (mergedScore >= storedScore || droppedDuplicates)) {
+      if (merged.length > 0 && mergedScore >= storedScore) {
         saveActualCostAnalysisRows(projectId, merged, { remember: false, syncBoq: false })
       }
     }
@@ -609,6 +610,34 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       templateElement: templateCaptureRef.current,
       filledRowIds,
     })
+  }
+
+  const exportToExcel = async () => {
+    if (exportingExcel) return
+    setExportingExcel(true)
+    try {
+      const { exportRateBuildUpExcel } = await import("@/lib/rateBuildUpExcel")
+      const source = rowsRef.current.length ? rowsRef.current : rows
+      await exportRateBuildUpExcel({ projectName, rows: source, columns })
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Could not export this rate build up.")
+    } finally {
+      setExportingExcel(false)
+    }
+  }
+
+  const exportProductionReport = async () => {
+    if (exportingProduction) return
+    setExportingProduction(true)
+    try {
+      const { exportProductionExcelReport } = await import("@/lib/rateBuildUpExcel")
+      const source = rowsRef.current.length ? rowsRef.current : rows
+      await exportProductionExcelReport({ projectName, rows: source })
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Could not export the production report.")
+    } finally {
+      setExportingProduction(false)
+    }
   }
 
   const updateRow = (rowIndex, field, value, formula = "", percentOnly = false, rowId = "") => {
@@ -1154,7 +1183,8 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
             </h1>
             <p className="max-w-3xl text-sm text-zinc-500">
               Edit descriptions and costs here. Description changes update the BOQ and every
-              valuations page using that activity. Export PDF includes Share to WhatsApp.
+              valuations page using that activity. Export to Excel writes each cell formula.
+              Export PDF includes Share to WhatsApp.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1195,6 +1225,26 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
                   Copy / paste
                 </button>
                 <EntryUndoButton canUndo={canUndo} onUndo={handleUndo} />
+                <button
+                  type="button"
+                  onClick={() => void exportToExcel()}
+                  disabled={exportingExcel}
+                  title="Export the rate build up to Excel with each cell formula"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 transition hover:bg-zinc-50 disabled:opacity-60"
+                >
+                  <Icon name="file-spreadsheet" size={15} />
+                  {exportingExcel ? "Exporting…" : "Export to Excel"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void exportProductionReport()}
+                  disabled={exportingProduction}
+                  title="Export every activity description with blank actual cost and production cells"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 transition hover:bg-zinc-50 disabled:opacity-60"
+                >
+                  <Icon name="file-spreadsheet" size={15} />
+                  {exportingProduction ? "Exporting…" : "Production excel report"}
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleSave()}

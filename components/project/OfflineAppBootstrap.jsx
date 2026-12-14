@@ -197,7 +197,6 @@ export default function OfflineAppBootstrap() {
   }, [])
 
   useEffect(() => {
-    if (isCapacitorNative()) return undefined
     if (!("serviceWorker" in navigator)) return undefined
 
     let registration
@@ -219,19 +218,33 @@ export default function OfflineAppBootstrap() {
       void warmInstalledRodcroftApp({ isCancelled: () => cancelled || !readOnline() })
     }
 
+    const checkForPushedUpdate = () => {
+      if (cancelled || !readOnline() || !registration) return
+      registration.update().catch(() => {})
+      applyPendingUpdateWhenOnline(updateSW)
+    }
+
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return
+      checkForPushedUpdate()
+    }
+
+    window.addEventListener("online", checkForPushedUpdate)
+    window.addEventListener("online", prefetchShell)
+    document.addEventListener("visibilitychange", onVisible)
+
     void navigator.serviceWorker
       .register("/sw.js", { scope: "/", updateViaCache: "none" })
       .then((reg) => {
+        if (cancelled) return
         registration = reg
         updateSW = () => {
           if (reg.waiting) {
             reg.waiting.postMessage({ type: "SKIP_WAITING" })
           }
         }
-        const tryUpdate = () => applyPendingUpdateWhenOnline(updateSW)
-        window.addEventListener("online", tryUpdate)
-        window.addEventListener("online", prefetchShell)
-        if (reg.waiting && readOnline()) tryUpdate()
+        if (reg.waiting && readOnline()) applyPendingUpdateWhenOnline(updateSW)
+        window.setTimeout(checkForPushedUpdate, 1500)
         window.setTimeout(prefetchShell, 800)
       })
       .catch(() => {
@@ -241,10 +254,9 @@ export default function OfflineAppBootstrap() {
     return () => {
       cancelled = true
       navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange)
+      window.removeEventListener("online", checkForPushedUpdate)
       window.removeEventListener("online", prefetchShell)
-      if (registration) {
-        /* keep SW registered */
-      }
+      document.removeEventListener("visibilitychange", onVisible)
     }
   }, [])
 
