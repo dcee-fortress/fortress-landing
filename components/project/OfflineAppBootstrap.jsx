@@ -203,11 +203,33 @@ export default function OfflineAppBootstrap() {
     let updateSW = null
     let cancelled = false
 
-    const onControllerChange = () => {
-      // A new live version is ready. Load it now when the phone is online.
-      // Offline keeps the saved copy until the network is back.
-      if (!readOnline()) return
+    const userIsTyping = () => {
+      const el = document.activeElement
+      if (!el || el === document.body) return false
+      const tag = el.tagName
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true
+      return Boolean(el.isContentEditable)
+    }
+
+    const reloadSavedScreen = () => {
+      if (!readOnline() || cancelled) return
+      if (userIsTyping()) {
+        const el = document.activeElement
+        const onDone = () => {
+          el?.removeEventListener("blur", onDone)
+          window.setTimeout(() => {
+            if (!cancelled && readOnline()) window.location.reload()
+          }, 400)
+        }
+        el?.addEventListener("blur", onDone)
+        return
+      }
       window.location.reload()
+    }
+
+    const onControllerChange = () => {
+      // A published interface is ready. Load it when the phone is online and nobody is typing.
+      reloadSavedScreen()
     }
 
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange)
@@ -224,12 +246,38 @@ export default function OfflineAppBootstrap() {
       applyPendingUpdateWhenOnline(updateSW)
     }
 
+    const checkPublishedInterface = () => {
+      if (cancelled || !readOnline()) return
+      const pageId = document.querySelector('meta[name="rodcroft-build"]')?.getAttribute("content") || ""
+      void fetch("/api/app-build", { cache: "no-store", credentials: "same-origin" })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((body) => {
+          if (cancelled || !readOnline()) return
+          const liveId = String(body?.id || "")
+          if (!liveId || liveId === "local" || pageId === liveId) return
+          try {
+            if (window.sessionStorage.getItem("rodcroft-refreshed-build") === liveId) return
+            window.sessionStorage.setItem("rodcroft-refreshed-build", liveId)
+          } catch {
+            /* one reload is still attempted */
+          }
+          navigator.serviceWorker?.controller?.postMessage({
+            type: "rodcroft-interface-published",
+            id: liveId,
+          })
+          reloadSavedScreen()
+        })
+        .catch(() => {})
+    }
+
     const onVisible = () => {
       if (document.visibilityState !== "visible") return
       checkForPushedUpdate()
+      checkPublishedInterface()
     }
 
     window.addEventListener("online", checkForPushedUpdate)
+    window.addEventListener("online", checkPublishedInterface)
     window.addEventListener("online", prefetchShell)
     document.addEventListener("visibilitychange", onVisible)
 
@@ -245,6 +293,7 @@ export default function OfflineAppBootstrap() {
         }
         if (reg.waiting && readOnline()) applyPendingUpdateWhenOnline(updateSW)
         window.setTimeout(checkForPushedUpdate, 1500)
+        window.setTimeout(checkPublishedInterface, 1500)
         window.setTimeout(prefetchShell, 800)
       })
       .catch(() => {
@@ -255,6 +304,7 @@ export default function OfflineAppBootstrap() {
       cancelled = true
       navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange)
       window.removeEventListener("online", checkForPushedUpdate)
+      window.removeEventListener("online", checkPublishedInterface)
       window.removeEventListener("online", prefetchShell)
       document.removeEventListener("visibilitychange", onVisible)
     }

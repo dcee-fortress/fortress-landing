@@ -364,12 +364,20 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       await saveActualCostAnalysisRows(projectId, current, { remember: true, syncBoq: true })
       const { saveGroveKey } = await import("@/lib/saveToPostgres")
       const { ACTUAL_COST_ANALYSIS_STORAGE_KEY } = await import("@/lib/actualCostAnalysis")
+      const { RATE_BUILD_UP_MEMORY_KEY } = await import("@/lib/rateBuildUpMemory")
       const { getGroveItem } = await import("@/lib/groveClientStore")
       const raw = getGroveItem(ACTUAL_COST_ANALYSIS_STORAGE_KEY)
       await saveGroveKey(ACTUAL_COST_ANALYSIS_STORAGE_KEY, raw ?? JSON.stringify({}), {
         awaitFlush: true,
         replace: true,
       })
+      const memoryRaw = getGroveItem(RATE_BUILD_UP_MEMORY_KEY)
+      if (typeof memoryRaw === "string") {
+        await saveGroveKey(RATE_BUILD_UP_MEMORY_KEY, memoryRaw, {
+          awaitFlush: true,
+          replace: true,
+        })
+      }
       setSavedMessage("Saved — Rate build up kept on this device and synced live.")
     } catch (error) {
       setSavedMessage(

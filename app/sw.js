@@ -1,5 +1,5 @@
 import { defaultCache } from "@serwist/next/worker"
-import { Serwist, CacheFirst, ExpirationPlugin } from "serwist"
+import { Serwist, CacheFirst, ExpirationPlugin, NetworkOnly } from "serwist"
 import { appHomeForHost, isRodcroftHost, RODCROFT_PROJECT_PATH } from "../lib/hostApps.js"
 
 const PAGE_CACHE = "rodcroft-pages-v26"
@@ -143,6 +143,25 @@ function isDeviceOffline() {
 let networkReachable = false
 
 /**
+ * Empty until this phone learns a newer interface was published.
+ * Saved screens stay on the device while this is empty.
+ */
+let livePublishedBuild = ""
+
+function storedBuildId(response) {
+  try {
+    return response?.headers?.get("x-rodcroft-build") || ""
+  } catch {
+    return ""
+  }
+}
+
+function needsPublishedRefresh(response) {
+  if (!livePublishedBuild || !response) return false
+  return storedBuildId(response) !== livePublishedBuild
+}
+
+/**
  * Exact page match only. Never substitute project home / another QS page for a
  * different route — that made Head QS / fuel schedule "not open".
  */
@@ -206,7 +225,7 @@ async function matchOfflineShellFallback(pathnameWithSearch) {
  * Vercel sends Cache-Control: no-store on Rodcroft pages. Chrome then refuses
  * cache.put, so airplane mode had no saved app to open. Strip that header first.
  */
-async function responseSafeToStore(response, pathKey) {
+async function responseSafeToStore(response, pathKey, buildId) {
   const headers = new Headers(response.headers)
   const cacheControl = headers.get("cache-control") || ""
   if (/no-store/i.test(cacheControl)) {
@@ -219,7 +238,23 @@ async function responseSafeToStore(response, pathKey) {
   }
   headers.delete("vary")
   if (pathKey) headers.set("x-rodcroft-path", pathKey)
+  if (buildId) headers.set("x-rodcroft-build", buildId)
   const body = await response.blob()
+  const type = `${headers.get("content-type") || ""} ${body.type || ""}`
+  if (!headers.get("x-rodcroft-build") && type.includes("text/html")) {
+    try {
+      const html = await body.text()
+      const match = html.match(/name="rodcroft-build"\s+content="([^"]*)"/i)
+      if (match?.[1]) headers.set("x-rodcroft-build", match[1])
+      return new Response(html, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      })
+    } catch {
+      /* keep the original body */
+    }
+  }
   return new Response(body, {
     status: response.status,
     statusText: response.statusText,
@@ -295,12 +330,15 @@ async function cacheDocumentHtml(request) {
   if (isDeviceOffline()) return
   try {
     const url = documentUrlFromRequest(request)
+    const pathKey = url.pathname + url.search
+    const cached = await matchCachedPage(pathKey)
+    if (cached && !needsPublishedRefresh(cached)) return
     const response = await fetch(url.href, {
       credentials: "same-origin",
       headers: { Accept: "text/html" },
     })
     if (!response.ok) return
-    await putPageCache(url.pathname + url.search, url.href, response)
+    await putPageCache(pathKey, url.href, response)
   } catch {
     /* offline or blocked */
   }
@@ -338,7 +376,8 @@ function fetchWithTimeout(request, timeoutMs = NETWORK_TIMEOUT_MS) {
 }
 
 /**
- * Online: load the live page first. Offline: open the saved page.
+ * Saved screens open from this device, online or offline.
+ * A new page is downloaded only when that screen was never saved, or a published interface change replaced it.
  * Never substitute a sibling QS route for a missing path.
  */
 function cachedDocumentPath(response) {
@@ -393,20 +432,6 @@ async function savedDocument(request) {
   return offlineDocument(url.pathname)
 }
 
-async function refreshStoredPage(request, pathKey) {
-  try {
-    const response = await fetchWithTimeout(request, NETWORK_TIMEOUT_MS)
-    if (response?.ok) {
-      networkReachable = true
-      await putPageCache(pathKey, new URL(pathKey, self.location.origin).href, response.clone())
-      return
-    }
-  } catch {
-    /* still no internet */
-  }
-  networkReachable = false
-}
-
 async function handleNavigationRequest({ request, event }) {
   const url = new URL(request.url)
   if (
@@ -426,11 +451,13 @@ async function handleNavigationRequest({ request, event }) {
     return savedDocument(request)
   }
 
+  // A saved screen stays on the phone. Download a replacement only after a published interface change.
+  if (cached && !needsPublishedRefresh(cached)) return cached
+
   const store = (response) => {
     event?.waitUntil?.(putPageCache(pathKey, new URL(pathKey, url.origin).href, response.clone()))
   }
 
-  // Online: show the page that was just pushed. The saved copy is only the fallback.
   try {
     const response = await fetchWithTimeout(request, cached ? 12000 : NETWORK_TIMEOUT_MS)
     if (response?.ok) {
@@ -450,17 +477,9 @@ async function handleNavigationRequest({ request, event }) {
   })
 }
 
-function isFuelScheduleRsc(request) {
-  try {
-    return new URL(request.url).pathname.includes("/dashboard/fuel-schedule")
-  } catch {
-    return false
-  }
-}
-
 /**
- * Soft navigations: stale-while-revalidate for speed.
- * Fuel schedule stays network-first — empty RSC 503s were why it kept failing to open.
+ * Soft navigations use the saved screen. A new payload is downloaded only when that
+ * screen was never saved, or a published interface change replaced it.
  * Online never returns an empty 503 (that blanks Next soft nav).
  */
 async function matchRsc(cache, request) {
@@ -474,7 +493,7 @@ async function putRsc(cache, request, response) {
   if (!response?.ok) return
   try {
     const url = new URL(request.url)
-    const stored = await responseSafeToStore(response, url.pathname + url.search)
+    const stored = await responseSafeToStore(response, url.pathname + url.search, livePublishedBuild)
     await cache.put(request, stored.clone())
     await cache.put(url.pathname, stored)
   } catch {
@@ -515,8 +534,11 @@ async function openCachedDocumentFromClient(request) {
 async function handleRscRequest({ request, event }) {
   const offline = isDeviceOffline()
   const cache = await caches.open(RSC_CACHE)
+  const cached = await matchRsc(cache, request)
+  const refresh = needsPublishedRefresh(cached)
 
   if (isRouterPrefetch(request)) {
+    if (cached && !refresh) return cached
     try {
       const response = await fetchWithTimeout(request, 8000)
       if (response?.ok) {
@@ -527,16 +549,16 @@ async function handleRscRequest({ request, event }) {
     } catch {
       /* a prefetch must not block the open screen */
     }
-    const cached = await matchRsc(cache, request)
     if (cached) return cached
     return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
   }
 
   if (offline) {
-    const cached = await matchRsc(cache, request)
     if (cached) return cached
     return savedRscOrDocument(request, event)
   }
+
+  if (cached && !refresh) return cached
 
   try {
     const response = await fetchWithTimeout(request, NETWORK_TIMEOUT_MS)
@@ -551,7 +573,6 @@ async function handleRscRequest({ request, event }) {
     networkReachable = false
   }
 
-  const cached = await matchRsc(cache, request)
   if (cached) return cached
   return savedRscOrDocument(request, event)
 }
@@ -572,6 +593,10 @@ const serwist = new Serwist({
   clientsClaim: true,
   navigationPreload: false,
   runtimeCaching: [
+    {
+      matcher: ({ request, url }) => request.method === "GET" && url.pathname === "/api/app-build",
+      handler: new NetworkOnly(),
+    },
     {
       matcher: ({ request, url }) => {
         if (request.method !== "GET") return false
@@ -620,7 +645,13 @@ const serwist = new Serwist({
 })
 
 self.addEventListener("message", (event) => {
-  if (event.data?.type !== "rodcroft-probe") return
+  const type = event.data?.type
+  if (type === "rodcroft-interface-published") {
+    const id = String(event.data.id || "").trim()
+    if (id && id !== "local") livePublishedBuild = id
+    return
+  }
+  if (type !== "rodcroft-probe") return
   event.waitUntil(
     (async () => {
       let ok = false
