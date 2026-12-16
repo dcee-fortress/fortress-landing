@@ -2463,6 +2463,23 @@
   width: 100%;
 }
 
+.settings-actions button.primary-button {
+  border: none;
+  border-radius: 999px;
+  background: #f7b268;
+  color: #1c1915;
+  text-align: center;
+  box-shadow: 0 8px 20px rgba(247, 178, 104, 0.24);
+}
+
+.settings-actions button.trial-button {
+  border: 1px solid #1c1915;
+  border-radius: 999px;
+  background: #fff;
+  color: #1c1915;
+  text-align: center;
+}
+
 .text-back {
   width: fit-content;
   padding: 8px 12px;

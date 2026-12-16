@@ -1,6 +1,6 @@
 import { defaultCache } from "@serwist/next/worker"
 import { Serwist, CacheFirst, ExpirationPlugin, NetworkOnly } from "serwist"
-import { appHomeForHost, isRodcroftHost, RODCROFT_PROJECT_PATH } from "../lib/hostApps.js"
+import { appHomeForHost, isFortressCeoHost, isRodcroftHost, RODCROFT_PROJECT_PATH } from "../lib/hostApps.js"
 
 const PAGE_CACHE = "rodcroft-pages-v26"
 const STATIC_CACHE = "rodcroft-static-v26"
@@ -444,6 +444,7 @@ async function handleNavigationRequest({ request, event }) {
   event?.preloadResponse?.catch(() => {})
 
   const cached = await matchCachedPage(pathKey)
+  const fortressLanding = isFortressCeoHost(url.hostname)
 
   // No connection: the saved screen opens at once, with the last figures.
   if (isDeviceOffline()) {
@@ -451,8 +452,8 @@ async function handleNavigationRequest({ request, event }) {
     return savedDocument(request)
   }
 
-  // A saved screen stays on the phone. Download a replacement only after a published interface change.
-  if (cached && !needsPublishedRefresh(cached)) return cached
+  // Fortress landing must open the latest publish. Rodcroft keeps the saved screen.
+  if (!fortressLanding && cached && !needsPublishedRefresh(cached)) return cached
 
   const store = (response) => {
     event?.waitUntil?.(putPageCache(pathKey, new URL(pathKey, url.origin).href, response.clone()))
