@@ -12,6 +12,7 @@ import { readRequestJson } from "@/lib/safeJson"
 export const dynamic = "force-dynamic"
 export const runtime = "nodejs"
 
+// Includes grove-cumulative-valuation so Chadcombe's sheet is stored with the other shared keys.
 const allowedKeys = new Set(SHARED_STORAGE_KEYS)
 
 export async function GET(request) {

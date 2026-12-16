@@ -64,8 +64,8 @@ export default function MaterialSiteRollupView({
           {projectName || "Project"}
         </h1>
         <p className="max-w-3xl text-sm text-zinc-500 sm:text-base">
-          Material received and material used from the saved daily files. Material left is what
-          remains on site after use. Similar descriptions share one line.
+          Material used is the total from the valuations entered in this period. Material left is
+          what remains on site after that use. Similar descriptions share one line.
         </p>
       </header>
 

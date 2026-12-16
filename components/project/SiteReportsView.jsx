@@ -38,6 +38,13 @@ const PERIODS = [
     description: "One page for each month, rolled from that month's daily entries.",
     icon: "calendar-days",
   },
+  {
+    id: "project-to-date",
+    label: "Project to date",
+    title: "Project to date site report",
+    description: "Cumulative production and rates for the whole project, with bill cost, allowable cost, and margin.",
+    icon: "hard-hat",
+  },
 ]
 
 function filesForPeriod(projectId, period) {
@@ -74,7 +81,11 @@ export function SiteReportsHub({ projectName, projectId }) {
         {PERIODS.map((period) => (
           <ChoiceCard
             key={period.id}
-            href={getSiteReportsPeriodHref(projectId, period.id)}
+            href={
+              period.id === "project-to-date"
+                ? getSiteReportFileHref(projectId, period.id, "project-to-date")
+                : getSiteReportsPeriodHref(projectId, period.id)
+            }
             icon={period.icon}
             title={period.label}
             description={period.description}

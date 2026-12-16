@@ -29,8 +29,9 @@ export default function MaterialSiteHubView({ projectId, projectName }) {
           {projectName || "Project"}
         </h1>
         <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Daily material on site files are created automatically. Leftover stock rolls to the next
-          day. Enter material used and material left is on site minus used.
+          Daily files are created automatically. Material used comes from the quantities on the
+          valuations entries. Material left is material on site minus material used, and the leftover
+          rolls to the next day.
         </p>
       </header>
 

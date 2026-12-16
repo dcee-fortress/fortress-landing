@@ -3,6 +3,7 @@
 import DashboardSearch, { useDashboardSearch } from "@/components/project/DashboardSearch"
 import EarnedValueReportTable from "@/components/project/EarnedValueReportTable"
 import ExportPdfButton from "@/components/project/ExportPdfButton"
+import QsOverviewDashboardView from "@/components/project/QsOverviewDashboardView"
 import ProjectToDateCostCard from "@/components/project/ProjectToDateCostCard"
 import { useProjectData } from "@/components/project/ProjectDataProvider"
 import {
@@ -15,6 +16,7 @@ import {
 } from "@/lib/earnedValueTable"
 import CumulativePeriodNote from "@/components/project/CumulativePeriodNote"
 import { formatCurrency } from "@/lib/formatCurrency"
+import { readCumulativeValuationRows } from "@/lib/cumulativeValuation"
 
 const ROW_ID_PREFIX = "project-to-date-row"
 
@@ -45,6 +47,7 @@ export default function ProjectToDateReport({
   const { getProjectSummary, version } = useProjectData()
   void version
   const summary = getProjectSummary()
+  const usesCumulativeSheet = readCumulativeValuationRows(projectId).length > 0
   const search = useDashboardSearch({
     rows: summary.rows,
     getSearchText: getActivitySearchText,
@@ -98,6 +101,15 @@ export default function ProjectToDateReport({
         <div className="space-y-6 px-8 py-6">
           <ProjectToDateCostCard summary={summary} />
 
+          {usesCumulativeSheet ? (
+            <QsOverviewDashboardView
+              projectId={projectId}
+              projectName={projectName}
+              period="project-to-date"
+              periodLabel="Project to date"
+              marginOnly
+            />
+          ) : (
           <div>
             <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-500">
               Activities Completed on Site
@@ -121,6 +133,7 @@ export default function ProjectToDateReport({
               highlightedRowIndex={search.highlightedIndex}
             />
           </div>
+          )}
         </div>
 
         <div className="border-t border-zinc-200 bg-zinc-50 px-8 py-4 text-xs text-zinc-500">

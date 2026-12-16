@@ -25,7 +25,6 @@ import {
   RATE_BUILD_UP_TEXT_KEYS,
   RATE_COLUMN_KEYS,
   rateBuildUpColumnsForMode,
-  rateBuildUpRowsFillScore,
   readActualCostAnalysisRows,
   readRateBuildUpMode,
   saveRateBuildUpMode,
@@ -177,7 +176,7 @@ function RateBuildUpTableRow({
           event.preventDefault()
           onContextMenu(rowIndex, event.clientX, event.clientY)
         }}
-        className={`border-b border-zinc-200 align-top ${
+        className={`border-b border-zinc-200 align-top [content-visibility:auto] [contain-intrinsic-size:auto_4.5rem] ${
           active
             ? "bg-emerald-50 ring-2 ring-inset ring-emerald-500"
             : grand
@@ -241,6 +240,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const [exportingExcel, setExportingExcel] = useState(false)
   const [exportingProduction, setExportingProduction] = useState(false)
   const [activeRowId, setActiveRowId] = useState("")
+  const [visibleRowCount, setVisibleRowCount] = useState(24)
   const tableScrollRef = useRef(null)
   const { canUndo, trackBeforeChange, endEditSession, undo, clear: clearUndo } = useEntryUndo({
     shallow: true,
@@ -395,9 +395,13 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     const previousHtmlOverflow = document.documentElement.style.overflow
     document.body.style.overflow = "hidden"
     document.documentElement.style.overflow = "hidden"
+    const siteHeader = document.querySelector(".app-site-header")
+    const previousHeaderZ = siteHeader instanceof HTMLElement ? siteHeader.style.zIndex : ""
+    if (siteHeader instanceof HTMLElement) siteHeader.style.zIndex = "0"
     return () => {
       document.body.style.overflow = previousOverflow
       document.documentElement.style.overflow = previousHtmlOverflow
+      if (siteHeader instanceof HTMLElement) siteHeader.style.zIndex = previousHeaderZ
       // Flush pending saves — never drop the last edit on close.
       window.clearTimeout(persistTimerRef.current)
       window.clearTimeout(syncBoqTimerRef.current)
@@ -449,12 +453,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       )
       rowsRef.current = merged
       setRows(merged)
-      // Save the bill order only when the refresh did not drop figures the user already entered.
-      const storedScore = rateBuildUpRowsFillScore(stored)
-      const mergedScore = rateBuildUpRowsFillScore(merged)
-      if (merged.length > 0 && mergedScore >= storedScore) {
-        saveActualCostAnalysisRows(projectId, merged, { remember: false, syncBoq: false })
-      }
+      // Do not write the sheet on open. That save uploads the whole build-up and the page sticks.
     }
 
     load({ fromBoq: false })
@@ -521,12 +520,25 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     [rows]
   )
 
+  useEffect(() => {
+    setVisibleRowCount(24)
+  }, [rows])
+
+  useEffect(() => {
+    if (visibleRowCount >= rows.length) return
+    const id = window.requestAnimationFrame(() => {
+      setVisibleRowCount((count) => Math.min(rows.length, count + 36))
+    })
+    return () => window.cancelAnimationFrame(id)
+  }, [visibleRowCount, rows.length])
+
   const openSearchedActivity = useCallback((item) => {
     if (!item?.id) return
     setActiveRowId(item.id)
+    setVisibleRowCount(rowsRef.current.length)
     window.setTimeout(() => {
       scrollToActivityRow(tableScrollRef.current, "data-row-id", item.id)
-    }, 40)
+    }, 60)
   }, [])
 
   const syncBillNumber = (rowIndex, value) => {
@@ -1306,24 +1318,24 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
             </div>
           ) : (
             <div ref={templateCaptureRef} className="rate-build-up-pdf-capture bg-white">
-            <table className="w-full min-w-[2100px] border-collapse text-sm">
+            <table className="w-full min-w-[2100px] border-separate border-spacing-0 text-sm">
               <thead className="sticky top-0 z-20">
                 <tr className="border-b-2 border-zinc-900 bg-zinc-900 text-left text-white">
                   {columns.map((column) => (
                     <th
                       key={column.key}
-                      className={`sticky top-0 z-20 bg-zinc-900 px-3 py-3 font-semibold ${column.align === "left" ? "text-left" : "text-right"}`}
+                      className={`bg-zinc-900 px-3 py-3 font-semibold ${column.align === "left" ? "text-left" : "text-right"}`}
                     >
                       {column.label}
                     </th>
                   ))}
-                  <th className="no-print sticky top-0 z-20 w-24 bg-zinc-900 px-3 py-3 text-right font-semibold">
+                  <th className="no-print w-24 bg-zinc-900 px-3 py-3 text-right font-semibold">
                     Delete
                   </th>
                 </tr>
               </thead>
               <tbody key={tableEpoch}>
-                {rows.map((row, rowIndex) => (
+                {rows.slice(0, visibleRowCount).map((row, rowIndex) => (
                   <RateBuildUpTableRow
                     key={row.id}
                     row={row}

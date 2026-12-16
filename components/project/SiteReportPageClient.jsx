@@ -9,6 +9,7 @@ import { useHydratedProjectRoute } from "@/hooks/useHydratedProjectRoute"
 import { getDailyFile, getMonthlyFile, getWeeklyFile } from "@/lib/projectFiles"
 
 function findSiteReportFile(projectId, period, fileId) {
+  if (period === "project-to-date") return { id: "project-to-date", label: "Project to date" }
   if (period === "weekly") return getWeeklyFile(projectId, fileId)
   if (period === "monthly") return getMonthlyFile(projectId, fileId)
   return getDailyFile(projectId, fileId)

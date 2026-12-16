@@ -30,6 +30,7 @@ const RichTextEditor = dynamic(
 )
 
 function reportHeading(period, file) {
+  if (period === "project-to-date") return "Project to date site report"
   if (period === "weekly") return file?.label || "Weekly site report"
   if (period === "monthly") return file?.label || "Monthly site report"
   return `Daily site report — ${formatDayLabelFromId(file?.id) || file?.id || ""}`

@@ -3,7 +3,7 @@
   "appName": "Rodcroft",
   "webDir": "capacitor-www",
   "server": {
-    "url": "https://rodcroft-fortress.vercel.app",
+    "url": "https://fortresszw.netlify.app",
     "cleartext": true
   },
   "plugins": {

@@ -111,9 +111,9 @@ const COMPANY_LOGINS = [
 
 const COMPANY_LIVE_SITES = {
   rodcroft: {
-    home: 'https://rodcroft-fortress.vercel.app/',
-    ceo: 'https://rodcroft-fortress.vercel.app/project/p-1789313935790/dashboard/ceo-dashboards',
-    label: 'rodcroft-fortress.vercel.app',
+    home: 'https://fortresszw.netlify.app/#/site/rodcroft',
+    ceo: 'https://fortresszw.netlify.app/project/p-1789313935790/dashboard/ceo-dashboards',
+    label: 'fortresszw.netlify.app/#/site/rodcroft',
   },
   prixburg: {
     home: 'https://prixburg.vercel.app/',
@@ -1082,7 +1082,7 @@ const SYSTEM_TYPES = [
     id: 'construction',
     label: 'Construction website',
     style: 'Rodcroft template',
-    how: 'A private Rodcroft-template website generated from CEO metadata. Hosted on <company>.fortress.vercel.app showing sites, valuations, storeroom stock, fuel schedules, and SHEQ.',
+    how: 'A private Rodcroft-template website generated from CEO metadata. Hosted on fortresszw.netlify.app showing sites, valuations, storeroom stock, fuel schedules, and SHEQ.',
     preview: [MEDIA.rodcroftPhoto1, MEDIA.rodcroftPhoto2, MEDIA.rodcroftPhoto3, MEDIA.rodcroftPhoto4],
     slides: [
       {
@@ -1393,6 +1393,7 @@ const withCompanyAccounts = (list) => {
     ...account,
     websites: (account.websites || []).map((site) => {
       if (!isFabricationSite(site)) return site
+      if (site.billingStatus === 'trial') return site
       const paidUntil = Number(site.paidUntil) > Date.now() ? site.paidUntil : openUntil
       if (site.billingStatus === 'paid' && site.paidUntil === paidUntil) return site
       return { ...site, billingStatus: 'paid', fabPlan: site.fabPlan || 'month', paidUntil }
@@ -6684,15 +6685,23 @@ function App() {
       setAuthError('')
       setMenuOpen(false)
       setOverlay(null)
-      setSystemType('')
+      const fabricationChoices = systemType === 'fabrication'
       shopFlowRef.current = false
       skipShopChoiceRef.current = false
       cardBuyRef.current = false
       fromHomeCardRef.current = false
+      setAppRoute({ kind: '', slug: '' })
+      if (fabricationChoices) {
+        setPurchaseMode('buy')
+        setTab('settings')
+        setProfileTab('gallery')
+        goSettingsView('preview')
+        return
+      }
+      setSystemType('')
       setSettingsView('home')
       setProfileTab('gallery')
       setTab('profile')
-      setAppRoute({ kind: '', slug: '' })
       pushPath('/profile')
     } finally {
       setAuthBusy(false)
@@ -6908,6 +6917,11 @@ function App() {
       setPaymentNote('Enter the name on EcoCash.')
       return
     }
+    // The fabrication EcoCash screen is visible, but it does not purchase the app.
+    if (systemType === 'fabrication') {
+      setPaymentNote('EcoCash is open. The fabrication app was not purchased.')
+      return
+    }
 
     const token = flowToken.current + 1
     flowToken.current = token
@@ -6960,8 +6974,8 @@ function App() {
     if (!signedInAccount && !pendingSignup) return
 
     const isFabrication = type.id === 'fabrication'
-    const fabricationOpen = isFabrication && FAB_SUBSCRIPTION_TIER_HIDDEN
-    const isTrial = !fabricationOpen && purchaseMode === 'trial'
+    const isTrial = purchaseMode === 'trial'
+    const fabricationOpen = isFabrication && FAB_SUBSCRIPTION_TIER_HIDDEN && !isTrial
     const plan = FAB_PLANS.find((item) => item.id === fabPlan) || FAB_PLANS[0]
     const slides = type.id === 'construction' || type.id === 'manufacturing' ? type.slides : []
     const [first, ...rest] = slides
@@ -7537,6 +7551,11 @@ function App() {
       goLogin()
       return
     }
+    if (type.id === 'fabrication') {
+      setTab('settings')
+      goSettingsView('preview')
+      return
+    }
     openSettingsPage('shop-account')
   }
 
@@ -7551,6 +7570,10 @@ function App() {
     skipShopChoiceRef.current = true
     setEcocash({ number: '', password: '', name: '' })
     setPaymentNote('')
+    if (systemType === 'fabrication') {
+      goSettingsView('preview')
+      return
+    }
     goSettingsView('ecocash')
   }
 
@@ -7578,6 +7601,14 @@ function App() {
   }
 
   const continuePreview = () => {
+    if (systemType === 'fabrication') {
+      setPurchaseMode('buy')
+      trialIntentRef.current = false
+      setEcocash({ number: '', password: '', name: '' })
+      setPaymentNote('')
+      goSettingsView('ecocash')
+      return
+    }
     if (pendingSignup) {
       goSettingsView('ecocash')
       return
@@ -7667,8 +7698,17 @@ function App() {
 
   const subscribeToReactivate = (site) => {
     if (!site) return
-    if (FAB_SUBSCRIPTION_TIER_HIDDEN && isFabricationSite(site)) {
-      openGeneratedSite(site)
+    if (isFabricationSite(site)) {
+      setPurchaseMode('buy')
+      setReactivateSiteId(site.id)
+      setSystemType('fabrication')
+      setEcocash({ number: '', password: '', name: '' })
+      setPaymentNote('')
+      setOverlay(null)
+      setMenuOpen(false)
+      setAppRoute({ kind: '', slug: '' })
+      setTab('settings')
+      goSettingsView('ecocash')
       return
     }
     setPurchaseMode('reactivate')
@@ -8493,7 +8533,10 @@ function App() {
                               This Zantac template website is $100/month. Pay first, or start a 14 day free trial and use it until the trial ends.
                             </p>
                             <button type="button" className="primary-button" onClick={() => subscribeToReactivate(ceoActiveSite)}>
-                              Buy with EcoCash
+                              Buy
+                            </button>
+                            <button type="button" className="trial-button" onClick={startFreeTrial}>
+                              Free trial
                             </button>
                           </section>
                         )
@@ -8946,7 +8989,7 @@ function App() {
               <h3>{chosenSystem.label}</h3>
               <p className="eyebrow">{chosenSystem.style}</p>
               <SystemExplainCards system={chosenSystem} />
-              {chosenSystem.id === 'fabrication' && !FAB_SUBSCRIPTION_TIER_HIDDEN && (
+              {chosenSystem.id === 'fabrication' && (
                 <div className="settings-actions">
                   {FAB_PLANS.map((plan) => (
                     <button
@@ -8961,16 +9004,12 @@ function App() {
                   ))}
                 </div>
               )}
-              {!(FAB_SUBSCRIPTION_TIER_HIDDEN && chosenSystem.id === 'fabrication') ? (
-                <button type="button" className="primary-button" onClick={continuePreview}>
-                  Continue to EcoCash
-                </button>
-              ) : null}
-              {!(FAB_SUBSCRIPTION_TIER_HIDDEN && chosenSystem.id === 'fabrication') ? (
-                <button type="button" className="trial-button" onClick={startFreeTrial}>
-                  Start 14 day free trial
-                </button>
-              ) : null}
+              <button type="button" className="primary-button" onClick={continuePreview}>
+                {chosenSystem.id === 'fabrication' ? 'Buy' : 'Continue to EcoCash'}
+              </button>
+              <button type="button" className="trial-button" onClick={startFreeTrial}>
+                {chosenSystem.id === 'fabrication' ? 'Free trial' : 'Start 14 day free trial'}
+              </button>
             </section>
           )}
 
@@ -9011,7 +9050,7 @@ function App() {
                 ) : null}
                 <p className="ecocash-kicker">EcoCash</p>
                 <h3>{chosenSystem ? chosenSystem.label : 'Fortress system'}</h3>
-                {systemType === 'fabrication' && !FAB_SUBSCRIPTION_TIER_HIDDEN ? (
+                {systemType === 'fabrication' ? (
                   <p className="shop-copy">
                     {formatPrice((FAB_PLANS.find((plan) => plan.id === fabPlan) || FAB_PLANS[0]).price)} ·{' '}
                     {(FAB_PLANS.find((plan) => plan.id === fabPlan) || FAB_PLANS[0]).label}

@@ -55,13 +55,15 @@ export default function QsOverviewDashboardView({
 
   const rows = useMemo(() => {
     void version
+    if (!hasHydrated) return []
     return getQsOverviewRowsForPeriod(projectId, period, fileId)
-  }, [projectId, period, fileId, version])
+  }, [hasHydrated, projectId, period, fileId, version])
 
   const totals = useMemo(
     () => summarizeQsOverviewRows(rows, contractMode),
     [rows, contractMode]
   )
+  const fromCumulative = rows.some((row) => row.fromCumulative)
 
   const materialLines = useMemo(() => {
     void version
@@ -229,13 +231,16 @@ export default function QsOverviewDashboardView({
             {projectName}
           </h1>
           <p className="max-w-3xl text-sm text-zinc-500">
-            {period === "project-to-date"
+            {period === "project-to-date" && fromCumulative
+              ? "Production starts as the Chadcombe cumulative quantity. The opening actual rate is the rate build-up actual rate. Bill cost = production × bill rate. Allowable cost = production × allowable rate. Actual cost = actual rate × production until a daily valuation is saved. "
+              : period === "project-to-date"
               ? "Production, bill cost, and actual cost are added up from each day, from the project start. Actual cost is the project-to-date valuations total. "
               : period === "daily"
                 ? "Production, bill cost, and actual cost are this day's valuations entry. Bill cost = this day's production × bill rate. "
                 : "Production, bill cost, and actual cost are the days in this period added together. "}
-            Actual rate = actual cost ÷ production. Production 0 and cost 0 shows 0. Production 0
-            and cost above 0 shows N/A in red.{" "}
+            {fromCumulative
+              ? "This cumulative sheet is for Chadcombe. Another uploaded BOQ is not filled from it. "
+              : "Actual rate = actual cost ÷ production. Production 0 and cost 0 shows 0. Production 0 and cost above 0 shows N/A in red. "}
             {contractMode === "sub"
               ? "Subcontractor mode. Margin = allowable cost − actual cost. Margin % = (allowable cost − actual cost) / allowable cost × 100."
               : "Main contractor mode. Margin = bill cost − actual cost. Margin % = (bill cost − actual cost) / bill cost × 100."}{" "}
@@ -259,7 +264,9 @@ export default function QsOverviewDashboardView({
             <p className="text-sm text-zinc-500">
               {period === "daily"
                 ? "This day's production, bill cost, and actual cost from the daily valuations entry."
-                : period === "project-to-date"
+                : period === "project-to-date" && fromCumulative
+                  ? "Opening actual rate is the rate build-up actual rate. Saved daily valuations add to actual cost and production, and the actual rate becomes actual cost ÷ production."
+                  : period === "project-to-date"
                   ? "Cumulative production and bill cost from the project start. Actual cost is the project-to-date valuations entry."
                   : "Each activity in this period, with that period's daily production, bill cost, and actual cost added up."}
             </p>
@@ -271,13 +278,13 @@ export default function QsOverviewDashboardView({
           </div>
         </div>
         <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
-          <div className="overflow-x-auto px-4 py-4 sm:px-6">
-            <table className="w-full min-w-[1200px] border-collapse text-sm">
-              <thead>
+          <div className="max-h-[calc(100dvh-var(--app-header-height)-1rem)] overflow-auto overscroll-contain">
+            <table className="w-full min-w-[1200px] border-separate border-spacing-0 text-sm">
+              <thead className="sticky top-0 z-30">
                 <tr className="bg-amber-50 text-zinc-900">
                   <th
                     colSpan={columns.length}
-                    className="border border-amber-200 px-3 py-2 text-left text-sm font-semibold"
+                    className="border border-amber-200 bg-amber-50 px-3 py-2 text-left text-sm font-semibold"
                   >
                     {contractMode === "sub"
                       ? "Subcontractor mode. This table's margin = allowable cost − actual cost. Margin % = (allowable cost − actual cost) / allowable cost × 100."
@@ -288,7 +295,7 @@ export default function QsOverviewDashboardView({
                   {columns.map((column) => (
                     <th
                       key={column.key}
-                      className={`border border-zinc-300 px-3 py-3 font-semibold ${
+                      className={`border border-zinc-700 bg-zinc-900 px-3 py-3 font-semibold text-white ${
                         column.align === "left" ? "text-left" : "text-right"
                       }`}
                     >

@@ -57,7 +57,7 @@ function ProjectStatusTable({ projectId }) {
         </p>
       </div>
       <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
-        <div className="max-h-[70vh] overflow-auto">
+        <div className="max-h-[calc(100dvh-var(--app-header-height)-1rem)] overflow-auto overscroll-contain">
           <table className="w-full min-w-[1400px] border-separate border-spacing-0 text-sm">
             <thead className="sticky top-0 z-20">
               <tr>

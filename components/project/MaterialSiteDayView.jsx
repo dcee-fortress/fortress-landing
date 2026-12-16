@@ -79,8 +79,8 @@ export default function MaterialSiteDayView({ projectId, projectName, dayId }) {
         </h1>
         <p className="max-w-3xl text-sm text-zinc-500 sm:text-base">
           {projectName || "Project"} · Material on site starts from yesterday&apos;s leftover plus
-          material received today. Enter material used in the entry; material left is on site minus
-          used and rolls to the next day.
+          material received today. Material used is calculated from the activities entered on that
+          day&apos;s valuations. Material left is on site minus used, and it rolls to the next day.
         </p>
         <label className="flex w-fit flex-col gap-1 pt-1 text-sm font-medium text-zinc-700">
           File date

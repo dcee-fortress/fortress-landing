@@ -18,7 +18,7 @@ const envOrigin = () => {
   } catch {
     /* ignore */
   }
-  return 'https://fortress-zw.vercel.app'
+  return 'https://fortresszw.netlify.app'
 }
 
 export const FORTRESS_ZW_ORIGIN = String(envOrigin())
@@ -27,6 +27,8 @@ export const FORTRESS_ZW_ORIGIN = String(envOrigin())
 
 export const FORTRESS_ZW_HOSTS = new Set(
   [
+    'fortresszw.netlify.app',
+    'www.fortresszw.netlify.app',
     'fortress-zw.vercel.app',
     'www.fortress-zw.vercel.app',
     'fortress-zw.com',
