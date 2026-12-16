@@ -1,8 +1,8 @@
 name: Sync Rodcroft production (main)
 
-# Rodcroft Vercel production deploys from `main`.
+# Rodcroft production is https://rodcroft.netlify.app and deploys from `main`.
 # This repo's day-to-day work lands on the Cursor feature branch first.
-# Every push there fast-forwards `main` so fortress-zw / rodcroft-fortress update automatically.
+# Every push there fast-forwards `main` so the Netlify sites update.
 
 on:
   push:

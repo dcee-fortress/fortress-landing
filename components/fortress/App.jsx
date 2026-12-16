@@ -111,9 +111,9 @@ const COMPANY_LOGINS = [
 
 const COMPANY_LIVE_SITES = {
   rodcroft: {
-    home: 'https://fortresszw.netlify.app/#/site/rodcroft',
-    ceo: 'https://fortresszw.netlify.app/project/p-1789313935790/dashboard/ceo-dashboards',
-    label: 'fortresszw.netlify.app/#/site/rodcroft',
+    home: 'https://rodcroft.netlify.app/',
+    ceo: 'https://rodcroft.netlify.app/project/p-1789313935790/dashboard/ceo-dashboards',
+    label: 'rodcroft.netlify.app',
   },
   prixburg: {
     home: 'https://prixburg.vercel.app/',
@@ -1082,7 +1082,7 @@ const SYSTEM_TYPES = [
     id: 'construction',
     label: 'Construction website',
     style: 'Rodcroft template',
-    how: 'A private Rodcroft-template website generated from CEO metadata. Hosted on fortresszw.netlify.app showing sites, valuations, storeroom stock, fuel schedules, and SHEQ.',
+    how: 'A private Rodcroft-template website generated from CEO metadata. Hosted on rodcroft.netlify.app showing sites, valuations, storeroom stock, fuel schedules, and SHEQ.',
     preview: [MEDIA.rodcroftPhoto1, MEDIA.rodcroftPhoto2, MEDIA.rodcroftPhoto3, MEDIA.rodcroftPhoto4],
     slides: [
       {

@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 
-const LIVE = process.env.GROVE_LIVE_DATA_URL || "https://fortresszw.netlify.app/api/shared-storage"
+const LIVE = process.env.GROVE_LIVE_DATA_URL || "https://rodcroft.netlify.app/api/shared-storage"
 const LOCAL = "http://localhost:3000/api/shared-storage"
 const DISK = path.join(process.cwd(), "data", "grove-shared-storage.local.json")
 

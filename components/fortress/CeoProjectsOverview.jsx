@@ -419,10 +419,10 @@ export default function CeoProjectsOverview({
           <p className="shop-copy">
             Command center for {subdomain}. The engineering page stays here, and each button opens its report.
             {siteSlug === 'rodcroft' && liveStatus === 'loading'
-              ? ' Loading Chadcombe from fortresszw.netlify.app…'
+              ? ' Loading Chadcombe from rodcroft.netlify.app…'
               : ''}
             {siteSlug === 'rodcroft' && liveStatus === 'ready'
-              ? ' Showing live Chadcombe data from fortresszw.netlify.app.'
+              ? ' Showing live Chadcombe data from rodcroft.netlify.app.'
               : ''}
           </p>
         </div>

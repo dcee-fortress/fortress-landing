@@ -29,6 +29,8 @@ export const FORTRESS_ZW_HOSTS = new Set(
   [
     'fortresszw.netlify.app',
     'www.fortresszw.netlify.app',
+    'rodcroft.netlify.app',
+    'www.rodcroft.netlify.app',
     'fortress-zw.vercel.app',
     'www.fortress-zw.vercel.app',
     'fortress-zw.com',

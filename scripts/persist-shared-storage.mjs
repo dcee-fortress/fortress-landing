@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 
 const LIVE_URL =
-  process.env.SHARED_STORAGE_URL || "https://fortresszw.netlify.app/api/shared-storage"
+  process.env.SHARED_STORAGE_URL || "https://rodcroft.netlify.app/api/shared-storage"
 const GITHUB_SNAPSHOT_URL =
   process.env.GROVE_SHARED_SNAPSHOT_URL ||
   "https://raw.githubusercontent.com/dcee-fortress/fortress-landing/shared-data/data/grove-shared-storage.json"
