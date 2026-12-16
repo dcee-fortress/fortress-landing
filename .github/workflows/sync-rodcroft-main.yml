@@ -1,6 +1,6 @@
 name: Sync Rodcroft production (main)
 
-# Rodcroft production is https://rodcroft.netlify.app and deploys from `main`.
+# Rodcroft production is https://rodcroft-zw.netlify.app and deploys from `main`.
 # This repo's day-to-day work lands on the Cursor feature branch first.
 # Every push there fast-forwards `main` so the Netlify sites update.
 

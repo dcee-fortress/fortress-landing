@@ -27,7 +27,7 @@ export const subdomainLabelFor = (slugOrSite) => {
       .replace(/\.vercel\.app$/i, ''),
   )
   if (slug === 'prixburg') return 'prixburg.vercel.app'
-  if (slug === 'rodcroft') return 'rodcroft.netlify.app'
+  if (slug === 'rodcroft') return 'rodcroft-zw.netlify.app'
   // Nested names such as zantac.fortress.vercel.app never get a certificate, so the
   // site opens on this app at /site/<slug> instead.
   return `/site/${slug}`
@@ -46,7 +46,7 @@ export const subdomainUrlFor = (slugOrSite) => {
 
 /**
  * Detects if the current browser request is on a tenant subdomain of Fortress
- * such as `rodcroft.netlify.app`, `prixburg.fortress.vercel.app`,
+ * such as `rodcroft-zw.netlify.app`, `prixburg.fortress.vercel.app`,
  * `<slug>.fortress.vercel.app`, `<slug>.localhost`, or `?subdomain=<slug>`.
  */
 export const detectActiveSubdomain = () => {
@@ -77,7 +77,7 @@ export const detectActiveSubdomain = () => {
     return 'prixburg'
   }
 
-  if (host === 'rodcroft.netlify.app' || host === 'www.rodcroft.netlify.app') {
+  if (host === 'rodcroft-zw.netlify.app' || host === 'www.rodcroft-zw.netlify.app') {
     return 'rodcroft'
   }
 
@@ -228,7 +228,7 @@ export const RODCROFT_CHADCOMBE_FUEL_ENTRIES = [
 
 export const DEFAULT_RODCROFT_METADATA = {
   slug: 'rodcroft',
-  subdomain: 'rodcroft.netlify.app',
+  subdomain: 'rodcroft-zw.netlify.app',
   template: 'rodcroft',
   systemType: 'construction',
   isSeededTenant: true,
@@ -609,7 +609,7 @@ function pinRodcroftChadcombe(saved, base) {
     brandName: 'Rodcroft',
     template: 'rodcroft',
     systemType: 'construction',
-    subdomain: 'rodcroft.netlify.app',
+    subdomain: 'rodcroft-zw.netlify.app',
     projects: [
       {
         ...(chadcombe || {}),

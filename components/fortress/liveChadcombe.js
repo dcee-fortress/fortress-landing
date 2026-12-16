@@ -3,7 +3,7 @@ import { normalizeMaterialScheduleRows } from '@/lib/materialSchedule'
 import { overviewForConstructionProject } from './fortressMetadata'
 
 export const LIVE_CHADCOMBE_PROJECT_ID = 'p-1789313935790'
-export const LIVE_RODCROFT_ORIGIN = 'https://rodcroft.netlify.app'
+export const LIVE_RODCROFT_ORIGIN = 'https://rodcroft-zw.netlify.app'
 
 function parseStored(value, fallback) {
   if (value == null) return fallback
@@ -149,7 +149,7 @@ export async function fetchLiveChadcombeOverview() {
     status: project.status || 'active',
     startDate: project.startDate || '2026-09-13',
     summary:
-      'Live Chadcombe project from rodcroft.netlify.app — valuations, materials, fuel, and workers saved on the site.',
+      'Live Chadcombe project from rodcroft-zw.netlify.app — valuations, materials, fuel, and workers saved on the site.',
     valuations: [...valuationMap.values()],
     materialAnalysis,
     workers,
@@ -173,7 +173,7 @@ export async function fetchLiveChadcombeOverview() {
   return overviewForConstructionProject(rawProject, {
     companyName: 'Rodcroft',
     slug: 'rodcroft',
-    subdomain: 'rodcroft.netlify.app',
+    subdomain: 'rodcroft-zw.netlify.app',
     location: 'Harare, Zimbabwe',
     ceo: 'Mbizvo Rodcroft',
   })

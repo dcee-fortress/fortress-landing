@@ -18,7 +18,7 @@ jobs:
       - name: Merge live project data
         run: node scripts/persist-shared-storage.mjs
         env:
-          SHARED_STORAGE_URL: https://rodcroft.netlify.app/api/shared-storage
+          SHARED_STORAGE_URL: https://rodcroft-zw.netlify.app/api/shared-storage
 
       - name: Publish snapshot branch
         run: |

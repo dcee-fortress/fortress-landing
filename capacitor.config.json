@@ -3,7 +3,7 @@
   "appName": "Rodcroft",
   "webDir": "capacitor-www",
   "server": {
-    "url": "https://rodcroft.netlify.app",
+    "url": "https://rodcroft-zw.netlify.app",
     "cleartext": true
   },
   "plugins": {
