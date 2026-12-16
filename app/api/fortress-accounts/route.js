@@ -24,7 +24,7 @@ export async function GET(request) {
     }
     return Response.json({ ok: true, account: result.account }, { headers: { "Cache-Control": "no-store" } })
   } catch {
-    return Response.json({ ok: false, error: "The live database could not be reached." }, { status: 503 })
+    return Response.json({ ok: false, error: "Check connection." }, { status: 503 })
   }
 }
 
@@ -63,7 +63,7 @@ export async function POST(request) {
     }
     return Response.json({ ok: false, error: "Unknown account action." }, { status: 400 })
   } catch {
-    return Response.json({ ok: false, error: "The live database could not save this account." }, { status: 503 })
+    return Response.json({ ok: false, error: "Check connection." }, { status: 503 })
   }
 }
 
@@ -75,6 +75,6 @@ export async function DELETE(request) {
       { status: result.ok ? 200 : result.status || 401, headers: { "Cache-Control": "no-store" } }
     )
   } catch {
-    return Response.json({ ok: false, error: "The live database could not be reached." }, { status: 503 })
+    return Response.json({ ok: false, error: "Check connection." }, { status: 503 })
   }
 }

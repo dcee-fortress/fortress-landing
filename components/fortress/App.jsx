@@ -59,6 +59,7 @@ import {
   loginFortressAccount,
   readAccountToken,
   registerFortressAccount,
+  publishSavedFortressAccounts,
   rememberAccountToken,
   saveFortressAccount,
 } from '@/lib/fortressAccountClient'
@@ -5888,6 +5889,7 @@ function App() {
   const savedAccountsRef = useRef('')
   const profileSaveRef = useRef('')
   const cloudSyncRef = useRef('')
+  const accountsPublishRef = useRef({ done: false, running: false })
 
   useEffect(() => {
     setAccounts((previous) => withOwnerLogin(previous))
@@ -5921,6 +5923,20 @@ function App() {
     setFabPricing(loadFabPricing())
     setStorageReady(true)
   }, [])
+
+  useEffect(() => {
+    if (!storageReady || accountsPublishRef.current.done || accountsPublishRef.current.running) return undefined
+    accountsPublishRef.current.running = true
+    let cancel = false
+    publishSavedFortressAccounts(accounts).then((result) => {
+      accountsPublishRef.current.running = false
+      if (cancel) return
+      if (result?.code !== 'offline') accountsPublishRef.current.done = true
+    })
+    return () => {
+      cancel = true
+    }
+  }, [storageReady, accounts])
 
   useEffect(() => {
     if (profileTab === 'buy') setProfileTab('gallery')
@@ -8783,7 +8799,7 @@ function App() {
               <form className="create-account-form" onSubmit={handleCreateAccount}>
                 <h3>Create account</h3>
                 <p className="shop-copy">
-                  Enter your login credentials. The account is saved in the live Fortress database, so you can sign in on any phone.
+                  Enter your login credentials. The account is saved live, so you can sign in on any phone.
                 </p>
                 <input
                   type="email"
@@ -9030,16 +9046,6 @@ function App() {
               </button>
               <h3>{chosenSystem.label}</h3>
               <p className="eyebrow">{chosenSystem.style}</p>
-              {chosenSystem.id === 'fabrication' ? (
-                <div className="settings-actions">
-                  <button type="button" className="primary-button" onClick={continuePreview}>
-                    Buy
-                  </button>
-                  <button type="button" className="trial-button" onClick={startFreeTrial}>
-                    14 day free trial
-                  </button>
-                </div>
-              ) : null}
               <SystemExplainCards system={chosenSystem} />
               {chosenSystem.id === 'fabrication' && (
                 <div className="settings-actions">
