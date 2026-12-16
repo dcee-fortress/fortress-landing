@@ -3078,6 +3078,7 @@ function FabricationCalculator({
   onChange,
   onSave,
   onRenew,
+  onTrial,
   onBack,
   backLabel = 'Fortress',
   pricing,
@@ -4158,16 +4159,14 @@ function FabricationCalculator({
               <FabMenuIcon name="pricing" />
               Price list
             </button>
-            {FAB_SUBSCRIPTION_TIER_HIDDEN ? null : (
-              <button
-                type="button"
-                className={view === 'subscriptions' ? 'active' : ''}
-                onClick={() => goView('subscriptions')}
-              >
-                <FabMenuIcon name="subscriptions" />
-                Subscriptions
-              </button>
-            )}
+            <button
+              type="button"
+              className={view === 'subscriptions' ? 'active' : ''}
+              onClick={() => goView('subscriptions')}
+            >
+              <FabMenuIcon name="subscriptions" />
+              Buy or free trial
+            </button>
             <button type="button" className={view === 'documents' ? 'active' : ''} onClick={() => goView('documents')}>
               <FabMenuIcon name="documents" />
               Documents
@@ -4187,6 +4186,14 @@ function FabricationCalculator({
               Upload any drawing. The app reads this plan only (same file can reuse memory), shows a take-off script to
               confirm, then unit prices and quotation.
             </p>
+            <div className="settings-actions">
+              <button type="button" className="primary-button" onClick={() => onRenew?.('month')}>
+                Buy
+              </button>
+              <button type="button" className="trial-button" onClick={() => onTrial?.()}>
+                14 day free trial
+              </button>
+            </div>
             {!FAB_SUBSCRIPTION_TIER_HIDDEN && !subActive ? (
               <p className="fab-freemium-meter" role="status">
                 $100/month. Pay first, or start a 14 day free trial from Buy CEO Website.
@@ -5365,7 +5372,7 @@ function FabricationCalculator({
         </main>
       ) : null}
 
-      {view === 'subscriptions' && !FAB_SUBSCRIPTION_TIER_HIDDEN ? (
+      {view === 'subscriptions' ? (
         <main className="fab-home">
           <section className="fab-section">
             <div className="fab-title-row">
@@ -5393,11 +5400,12 @@ function FabricationCalculator({
                   <strong>{plan.label}</strong>
                   <p>{formatPrice(plan.price)}</p>
                   <small>Unlimited drawings and gate quotes for 30 days</small>
-                  {onRenew ? (
-                    <button type="button" className="primary-button" onClick={() => onRenew(plan.id)}>
-                      Pay with EcoCash
-                    </button>
-                  ) : null}
+                  <button type="button" className="primary-button" onClick={() => onRenew?.(plan.id)}>
+                    Buy
+                  </button>
+                  <button type="button" className="trial-button" onClick={() => onTrial?.()}>
+                    14 day free trial
+                  </button>
                 </article>
               ))}
             </div>
@@ -7924,9 +7932,24 @@ function App() {
     if (!requireOnline(NETWORK_ACTIONS.buy)) return
     setSystemType('fabrication')
     setFabPlan(planId || 'month')
+    setPurchaseMode('buy')
+    trialIntentRef.current = false
     setAppRoute({ kind: '', slug: '' })
     setTab('settings')
     goSettingsView('preview')
+  }
+
+  const openFabTrial = () => {
+    setSystemType('fabrication')
+    setPurchaseMode('trial')
+    trialIntentRef.current = true
+    setReactivateSiteId('')
+    setWebsiteDomain('')
+    setDomainEdited(false)
+    setPaymentNote('')
+    setAppRoute({ kind: '', slug: '' })
+    setTab('settings')
+    goSettingsView('tailor')
   }
 
   const frozenPublished = siteTrialEnded(publishedSite)
@@ -7966,12 +7989,11 @@ function App() {
                 <p className="shop-copy">
                   This Zantac template website is $100/month. Pay first, or start a 14 day free trial from Buy CEO Website and use it until the trial ends.
                 </p>
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={() => (lockedSite?.id ? subscribeToReactivate(lockedSite) : openBuyWebsite())}
-                >
-                  Buy with EcoCash
+                <button type="button" className="primary-button" onClick={() => openFabPay('month')}>
+                  Buy
+                </button>
+                <button type="button" className="trial-button" onClick={openFabTrial}>
+                  14 day free trial
                 </button>
               </section>
             </main>
@@ -7987,6 +8009,7 @@ function App() {
         onChange={setDrawingDraft}
         onSave={calcSite.id ? () => saveDrawing(calcSite) : undefined}
         onRenew={openFabPay}
+        onTrial={openFabTrial}
         onBack={leavePublished}
         pricing={fabPricing}
         routePanel={appRoute.panel || 'home'}
@@ -8150,7 +8173,24 @@ function App() {
                           key={ad.id + index}
                           type="button"
                           className="home-ad"
-                          onClick={() => (ad.id === 'ad-fab' ? openCalc() : openBuyWebsite())}
+                          onClick={() => {
+                            if (ad.id !== 'ad-fab') {
+                              openBuyWebsite()
+                              return
+                            }
+                            setSystemType('fabrication')
+                            setFabPlan('month')
+                            setPurchaseMode('buy')
+                            setOverlay(null)
+                            setMenuOpen(false)
+                            if (!signedInAccount) {
+                              cardBuyRef.current = true
+                              goLogin()
+                              return
+                            }
+                            setTab('settings')
+                            goSettingsView('preview')
+                          }}
                         >
                           <span>{ad.kicker}</span>
                           <strong>{ad.title}</strong>
@@ -8471,6 +8511,7 @@ function App() {
                       onChange={setDrawingDraft}
                       onSave={fabSectionSite.id ? () => saveDrawing(fabSectionSite) : undefined}
                       onRenew={openFabPay}
+                          onTrial={openFabTrial}
                       onBack={() => setProfileTab('gallery')}
                       backLabel="Gallery"
                       pricing={fabPricing}
@@ -8508,6 +8549,7 @@ function App() {
                           onChange={setDrawingDraft}
                           onSave={ceoActiveSite.id ? () => saveDrawing(ceoActiveSite) : undefined}
                           onRenew={openFabPay}
+                          onTrial={openFabTrial}
                           onBack={() => setProfileWebsitePreview(false)}
                           backLabel="Dashboard"
                           pricing={fabPricing}
@@ -8988,6 +9030,16 @@ function App() {
               </button>
               <h3>{chosenSystem.label}</h3>
               <p className="eyebrow">{chosenSystem.style}</p>
+              {chosenSystem.id === 'fabrication' ? (
+                <div className="settings-actions">
+                  <button type="button" className="primary-button" onClick={continuePreview}>
+                    Buy
+                  </button>
+                  <button type="button" className="trial-button" onClick={startFreeTrial}>
+                    14 day free trial
+                  </button>
+                </div>
+              ) : null}
               <SystemExplainCards system={chosenSystem} />
               {chosenSystem.id === 'fabrication' && (
                 <div className="settings-actions">
@@ -9008,7 +9060,7 @@ function App() {
                 {chosenSystem.id === 'fabrication' ? 'Buy' : 'Continue to EcoCash'}
               </button>
               <button type="button" className="trial-button" onClick={startFreeTrial}>
-                {chosenSystem.id === 'fabrication' ? 'Free trial' : 'Start 14 day free trial'}
+                14 day free trial
               </button>
             </section>
           )}
