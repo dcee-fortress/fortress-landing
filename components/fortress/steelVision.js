@@ -9,6 +9,7 @@ import {
   formatRcColumnScript,
 } from './rcColumnFormula.js'
 import { matchProductPrice } from './productPriceList.js'
+import { buildDrawingSignature, lookupDrawingMemory, rememberDrawingMemory } from './drawingMemory.js'
 
 export const FAB_MASTER_KEY = 'fortress-fab-master-template-v1'
 
@@ -1395,6 +1396,39 @@ export const extractSteelScheduleWithTesseract = async (
   }
 }
 
+const scheduleMemberCount = (schedule) =>
+  ['columns', 'rafters', 'purlins', 'girts', 'braces', 'plates', 'bolts', 'other', 'rebar'].reduce(
+    (sum, key) => sum + (Array.isArray(schedule?.[key]) ? schedule[key].length : 0),
+    0,
+  )
+
+const rememberedSchedule = (memory, signature) => {
+  if (!memory?.memory?.extraction) return null
+  if (memory.hit === 'exact' || memory.hit === 'visual') {
+    const sameFile = memory.hit === 'exact'
+    return {
+      ...memory.memory.extraction,
+      source: sameFile ? 'memory_exact' : 'memory_visual',
+      fromMemory: true,
+      notes: sameFile
+        ? 'This drawing is already in Fortress memory, so it was read without Gemini.'
+        : 'Fortress memory recognised this sheet from a drawing it has already read. Gemini was not used.',
+    }
+  }
+  if (memory.hit !== 'elements' || !signature?.text) return null
+  const parsed = parseSteelScheduleFromOcrText(signature.text)
+  if (!parsed || parsed.source === 'warning' || scheduleMemberCount(parsed) < 2) return null
+  const lesson = memory.memory.corrections
+    ? ` User correction kept in memory: ${memory.memory.corrections}`
+    : ''
+  return {
+    ...parsed,
+    source: 'memory_elements',
+    fromMemory: true,
+    notes: `Fortress memory recognised these elements from drawings it has already learned. Gemini was not used.${lesson}`.trim(),
+  }
+}
+
 export const extractSteelSchedule = async (
   dataUrl,
   { provider = 'tesseract', corrections = '', drawingFiles, fingerprint, signal, onProgress } = {},
@@ -1408,8 +1442,34 @@ export const extractSteelSchedule = async (
     if (mode === 'tesseract') {
       return await extractSteelScheduleWithTesseract(dataUrl, { drawingFiles, fingerprint, signal })
     }
+    let signature = null
     try {
-      return await extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal, onProgress })
+      signature = await buildDrawingSignature({
+        dataUrl,
+        file: drawingFiles?.[0] || null,
+        fingerprint,
+      })
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error
+    }
+    if (!String(corrections || '').trim()) {
+      const memory = await lookupDrawingMemory(signature || { fingerprint })
+      const remembered = rememberedSchedule(memory, signature)
+      if (remembered) return remembered
+    }
+    try {
+      const schedule = await extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal, onProgress })
+      if (schedule?.source !== 'warning' && (fingerprint || signature?.fingerprint)) {
+        void rememberDrawingMemory({
+          fingerprint: fingerprint || signature?.fingerprint,
+          fileName: signature?.fileName || drawingFiles?.[0]?.name || '',
+          visual: signature?.visual || [],
+          tokens: signature?.tokens || [],
+          extraction: schedule,
+          corrections,
+        })
+      }
+      return schedule
     } catch (error) {
       if (error?.name === 'AbortError') throw error
       if (error?.code === 'FORTRESS_BUSY') {

@@ -1865,9 +1865,36 @@ const rememberDrawingTemplate = (project, pricingSnapshot = null) => {
       },
     })
   }
+  void import('./drawingMemory').then(({ rememberDrawingMemory }) =>
+    rememberDrawingMemory({
+      fingerprint: template.fingerprint,
+      fileName: template.fileName,
+      corrections: template.confirmNotes || '',
+      extraction: {
+        ...projectToExtraction({
+          drawingType: template.drawingType,
+          drawingName: template.fileName,
+          name: template.label,
+          roofLength: template.roofLength,
+          roofWidth: template.roofWidth,
+          confirmNotes: template.confirmNotes,
+          drawingScript: template.drawingScript,
+          schedule: template.schedule || [],
+        }),
+        gate: template.gate
+          ? {
+              width_m: Number(template.gate.width) || null,
+              height_m: Number(template.gate.height) || null,
+              gate_type: template.gate.gateType || '',
+              design: template.gate.design || '',
+            }
+          : null,
+      },
+    }),
+  )
 }
 
-/** Exact fingerprint only — never reuse another drawing's nature before this file is read. */
+/** This phone's copy of a file it has already read. Shared memory also matches the same sheet and learned elements. */
 const findSimilarDrawingTemplate = (fingerprint) => {
   const exact = findDrawingTemplate(fingerprint)
   if (exact) return { ...exact, match: 'exact' }
@@ -3668,7 +3695,7 @@ function FabricationCalculator({
     const merged = mergeScheduleWithExtraction(extracted, [], { replace: true })
     const building = merged.building || {}
     const resolvedType = merged.drawingType || drawingType
-    const source = merged.source || extracted?.source || (fromMemory ? 'memory_pattern' : 'schedule_read')
+    const source = merged.source || extracted?.source || (fromMemory ? 'memory_exact' : 'schedule_read')
     const gateInfo = merged.gate || extracted?.gate || {}
     const natureKey = drawingNatureKey({
       drawingType: resolvedType,
@@ -3775,12 +3802,15 @@ function FabricationCalculator({
             ? ' Confirm steel/concrete/formwork take-off, then unit prices (QS build-up).'
             : ' Confirm the take-off next, then enter unit prices.'
         : ' Confirm gate details, then the take-off script, then unit prices.'
+    const rememberedRead = fromMemory || extracted?.fromMemory || String(source).startsWith('memory_')
     const sourceNote =
       source === 'estimated_from_knowledge'
         ? ' Estimated from fabrication knowledge for this plan type (not another saved job).'
-        : fromMemory
-          ? ' Same file found in drawing memory.'
-          : ' Read from this plan.'
+        : source === 'memory_elements'
+          ? ' Fortress memory recognised these elements from drawings it has already learned. Gemini was not used.'
+          : rememberedRead
+            ? ' This drawing is already in Fortress memory, so it was read without Gemini.'
+            : ' Read from this plan.'
     const added = merged.addedSections?.length ? ` Sections: ${merged.addedSections.join(', ')}.` : ''
     setDrawingNote(`${typeLabel}.${dims}${sourceNote}${memoryNote}${added}`)
     setNote('')
@@ -3862,6 +3892,10 @@ function FabricationCalculator({
       if (natureMemory?.match === 'exact' && natureMemory?.pricing) applySavedPricing(natureMemory.pricing)
       setProject((prev) => ({ ...prev, ...restored, natureKey: natureMemory?.natureKey || restored.natureKey }))
       setObjections(restored.confirmNotes || '')
+      rememberDrawingTemplate(
+        { ...restored, name: file.name, drawingName: file.name },
+        null,
+      )
       setDrawingNote(
         `Same file in memory: “${remembered.label || file.name}” · ${drawingTypeLabel(restored.drawingType)}. Review and confirm the take-off before prices.`,
       )
@@ -3889,6 +3923,7 @@ function FabricationCalculator({
       setProject((prev) => ({ ...prev, ...restored }))
       onChange(restoredGate)
       setGateStep(1)
+      rememberDrawingTemplate({ ...restored, name: file.name, drawingName: file.name }, null)
       setDrawingNote(
         `Same file in memory: “${remembered.label || file.name}” · ${drawingTypeLabel(restored.drawingType)}. Confirm gate details, then the take-off script.`,
       )
