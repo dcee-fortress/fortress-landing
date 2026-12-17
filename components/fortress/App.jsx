@@ -4195,14 +4195,16 @@ function FabricationCalculator({
               <FabMenuIcon name="pricing" />
               Price list
             </button>
-            <button
-              type="button"
-              className={view === 'subscriptions' ? 'active' : ''}
-              onClick={() => goView('subscriptions')}
-            >
-              <FabMenuIcon name="subscriptions" />
-              Buy or free trial
-            </button>
+            {trialActive ? null : (
+              <button
+                type="button"
+                className={view === 'subscriptions' ? 'active' : ''}
+                onClick={() => goView('subscriptions')}
+              >
+                <FabMenuIcon name="subscriptions" />
+                Buy or free trial
+              </button>
+            )}
             <button type="button" className={view === 'documents' ? 'active' : ''} onClick={() => goView('documents')}>
               <FabMenuIcon name="documents" />
               Documents
@@ -4222,14 +4224,20 @@ function FabricationCalculator({
               Upload any drawing. The app reads this plan only (same file can reuse memory), shows a take-off script to
               confirm, then unit prices and quotation.
             </p>
-            <div className="settings-actions">
-              <button type="button" className="primary-button" onClick={() => onRenew?.('month')}>
-                Buy
-              </button>
-              <button type="button" className="trial-button" onClick={() => onTrial?.()}>
-                14 day free trial
-              </button>
-            </div>
+            {trialActive ? (
+              <p className="fab-freemium-meter fab-freemium-meter-active" role="status">
+                14 day trial active until {new Date(Number(site?.trialUntil)).toLocaleDateString()}
+              </p>
+            ) : (
+              <div className="settings-actions">
+                <button type="button" className="primary-button" onClick={() => onRenew?.('month')}>
+                  Buy
+                </button>
+                <button type="button" className="trial-button" onClick={() => onTrial?.()}>
+                  14 day free trial
+                </button>
+              </div>
+            )}
             {!FAB_SUBSCRIPTION_TIER_HIDDEN && !subActive ? (
               <p className="fab-freemium-meter" role="status">
                 $100/month. Pay first, or start a 14 day free trial from Buy CEO Website.
@@ -5436,12 +5444,16 @@ function FabricationCalculator({
                   <strong>{plan.label}</strong>
                   <p>{formatPrice(plan.price)}</p>
                   <small>Unlimited drawings and gate quotes for 30 days</small>
-                  <button type="button" className="primary-button" onClick={() => onRenew?.(plan.id)}>
-                    Buy
-                  </button>
-                  <button type="button" className="trial-button" onClick={() => onTrial?.()}>
-                    14 day free trial
-                  </button>
+                  {trialActive ? null : (
+                    <>
+                      <button type="button" className="primary-button" onClick={() => onRenew?.(plan.id)}>
+                        Buy
+                      </button>
+                      <button type="button" className="trial-button" onClick={() => onTrial?.()}>
+                        14 day free trial
+                      </button>
+                    </>
+                  )}
                 </article>
               ))}
             </div>
@@ -9082,7 +9094,8 @@ function App() {
               <h3>{chosenSystem.label}</h3>
               <p className="eyebrow">{chosenSystem.style}</p>
               <SystemExplainCards system={chosenSystem} />
-              {chosenSystem.id === 'fabrication' && (
+              {chosenSystem.id === 'fabrication' &&
+              !(signedInAccount?.websites || []).some((site) => fabTrialActive(site)) && (
                 <div className="settings-actions">
                   {FAB_PLANS.map((plan) => (
                     <button
@@ -9097,12 +9110,19 @@ function App() {
                   ))}
                 </div>
               )}
-              <button type="button" className="primary-button" onClick={continuePreview}>
-                {chosenSystem.id === 'fabrication' ? 'Buy' : 'Continue to EcoCash'}
-              </button>
-              <button type="button" className="trial-button" onClick={startFreeTrial}>
-                14 day free trial
-              </button>
+              {chosenSystem.id === 'fabrication' &&
+              (signedInAccount?.websites || []).some((site) => fabTrialActive(site)) ? (
+                <p className="shop-copy">Your 14 day free trial is already running.</p>
+              ) : (
+                <>
+                  <button type="button" className="primary-button" onClick={continuePreview}>
+                    {chosenSystem.id === 'fabrication' ? 'Buy' : 'Continue to EcoCash'}
+                  </button>
+                  <button type="button" className="trial-button" onClick={startFreeTrial}>
+                    14 day free trial
+                  </button>
+                </>
+              )}
             </section>
           )}
 
