@@ -1031,3 +1031,10 @@ body {
     overflow: visible;
     -webkit-overflow-scrolling: touch;
 }
+
+#nl-badge-frame,
+iframe[title="Powered by Netlify"] {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+}
