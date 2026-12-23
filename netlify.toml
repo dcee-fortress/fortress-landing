@@ -1,0 +1,7 @@
+[build.environment]
+  # Netlify's secret scanner fails the deploy when an environment variable's value
+  # appears in the repo or build output. These two are not sensitive:
+  # - GEMINI_MODEL is a public model name that is also hard-coded in lib/vision/geminiVision.js.
+  # - POSTGRES_USER is the database username shown in .env.local.example (the password there is a placeholder).
+  # Real secrets (passwords, connection URLs, API keys) are still scanned.
+  SECRETS_SCAN_OMIT_KEYS = "GEMINI_MODEL,POSTGRES_USER"
