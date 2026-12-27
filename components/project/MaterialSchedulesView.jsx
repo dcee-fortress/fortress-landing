@@ -11,8 +11,7 @@ const MATERIAL_SCHEDULE_MODULES = [
     href: getGoodsReceivedDailyHref,
     icon: "fuel",
     title: "Fuel consumed",
-    description:
-      "Daily fuel consumed files — open a day to view or enter quantities. Created automatically from 26 Oct 2026",
+    description: "Daily files",
   },
 ]
 
@@ -36,9 +35,6 @@ export default function MaterialSchedulesView({ projectId, projectName }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Open fuel consumed for project to date and daily files.
-        </p>
       </header>
 
       <div className="app-choice-grid">

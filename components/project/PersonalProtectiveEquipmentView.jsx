@@ -28,9 +28,6 @@ export default function PersonalProtectiveEquipmentView({ projectId, projectName
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Choose PPE received or PPE issued to open files and dashboards.
-        </p>
       </header>
 
       <div className="app-choice-grid">

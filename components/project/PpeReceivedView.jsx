@@ -29,9 +29,6 @@ export default function PpeReceivedView({ projectId, projectName }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Choose daily files (create with +) or project-to-date cumulative costs.
-        </p>
       </header>
 
       <div className="app-choice-grid">

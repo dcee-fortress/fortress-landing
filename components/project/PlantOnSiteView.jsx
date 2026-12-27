@@ -7,7 +7,7 @@ const PLANT_ON_SITE_OPTIONS = [
   {
     key: "equipment-in-use",
     label: "Equipment in Use on Site",
-    description: "Daily equipment lists and cumulative hours from register ticks and hour entries",
+    description: "Hours on site",
     icon: "hard-hat",
     href: getEquipmentInUseHref,
   },
@@ -21,10 +21,6 @@ export default function PlantOnSiteView({ projectId, projectName }) {
           Plant on Site
         </p>
         <h1 className="text-3xl font-semibold tracking-tight text-zinc-900">{projectName}</h1>
-        <p className="max-w-2xl text-zinc-500">
-          Record operating hours for equipment in use. Hours cumulate from project start. The plant
-          register lives under Safety &amp; Health → Registers.
-        </p>
       </header>
 
       <div className="app-choice-grid">

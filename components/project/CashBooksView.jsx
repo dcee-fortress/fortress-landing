@@ -23,9 +23,6 @@ export default function CashBooksView({ projectId, projectName }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Open petty cash or food cash for this project.
-        </p>
       </header>
 
       <div className="app-choice-grid">

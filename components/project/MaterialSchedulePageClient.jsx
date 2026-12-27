@@ -3,7 +3,6 @@
 import { useEffect, useRef } from "react"
 import { notFound } from "next/navigation"
 import PageLoadingShell from "@/components/project/PageLoadingShell"
-import RestrictedAreaGate from "@/components/project/RestrictedAreaGate"
 import MaterialScheduleView from "@/components/project/MaterialScheduleView"
 import { useProjectData } from "@/components/project/ProjectDataProvider"
 import { useProjects } from "@/components/project/ProjectsProvider"
@@ -64,25 +63,21 @@ export default function MaterialSchedulePageClient({
   const shownProject = view?.project
   const shownSlot = view?.slot
 
+  if (!shownProject || !shownSlot) return <PageLoadingShell />
+
   return (
-    <RestrictedAreaGate title="Valuations entry">
-      {!shownProject || !shownSlot ? (
-        <PageLoadingShell />
-      ) : (
-        <div className="app-page-frame text-zinc-900">
-          <div className="mx-auto max-w-6xl">
-            <MaterialScheduleView
-              projectId={projectId}
-              projectName={projectName || shownProject.name}
-              dayId={dayId}
-              dayLabel={dayLabel}
-              slotId={slotId}
-              slotLabel={`${shownSlot.startTime} – ${shownSlot.endTime}`}
-              scheduleType={scheduleType}
-            />
-          </div>
-        </div>
-      )}
-    </RestrictedAreaGate>
+    <div className="app-page-frame text-zinc-900">
+      <div className="mx-auto max-w-6xl">
+        <MaterialScheduleView
+          projectId={projectId}
+          projectName={projectName || shownProject.name}
+          dayId={dayId}
+          dayLabel={dayLabel}
+          slotId={slotId}
+          slotLabel={`${shownSlot.startTime} – ${shownSlot.endTime}`}
+          scheduleType={scheduleType}
+        />
+      </div>
+    </div>
   )
 }

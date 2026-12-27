@@ -29,10 +29,6 @@ export default function MaterialOnSiteHubView({ projectId, projectName }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Choose project to date, monthly, weekly, or daily fuel on site. The daily report has
-          Fuel schedule entry.
-        </p>
       </header>
 
       <div className="app-choice-grid">

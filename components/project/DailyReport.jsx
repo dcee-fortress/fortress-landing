@@ -31,8 +31,9 @@ export default function DailyReport({ projectName, projectId, file, hideHourlyDa
       const { hasMaterialScheduleDataForDay } = await import("@/lib/materialSchedule")
       if (cancelled || hasMaterialScheduleDataForDay(projectId, file.id)) return
       try {
-        const { pullFromLivePostgres } = await import("@/lib/sharedPersistence")
-        await pullFromLivePostgres()
+        // Revision check only. A full database download on every daily open froze the page.
+        const { runSharedPersistenceSync } = await import("@/lib/sharedPersistence")
+        await runSharedPersistenceSync("poll")
         if (!cancelled) refresh?.()
       } catch {
         // Keep local cache if Postgres is slow/offline.

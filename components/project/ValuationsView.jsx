@@ -7,28 +7,28 @@ const VALUATION_OPTIONS = [
   {
     view: "project-to-date",
     label: "Project to date",
-    description: "Cumulative cost, production, and rate from the project start, with search",
+    description: "From project start",
     icon: "hard-hat",
     href: getValuationsProjectToDateHref,
   },
   {
     view: "monthly-value",
     label: "Monthly valuations",
-    description: "Completed monthly valuation reports from project start",
+    description: "Monthly reports",
     icon: "calendar-days",
     href: (projectId) => getDashboardHref(projectId, "monthly-value"),
   },
   {
     view: "weekly-value",
     label: "Weekly valuations",
-    description: "Completed weekly valuation reports in 7-day periods",
+    description: "Weekly reports",
     icon: "calendar-range",
     href: (projectId) => getDashboardHref(projectId, "weekly-value"),
   },
   {
     view: "daily-value",
     label: "Daily valuations",
-    description: "Completed daily valuation reports from project start",
+    description: "Daily reports",
     icon: "clock",
     href: (projectId) => getDashboardHref(projectId, "daily-value"),
   },
@@ -47,9 +47,6 @@ export default function ValuationsView({ projectId, projectName }) {
         >
           {projectName}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Choose an earned value dashboard to view project performance over time.
-        </p>
       </header>
 
       <div className="app-choice-grid">

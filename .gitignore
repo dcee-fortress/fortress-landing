@@ -61,3 +61,6 @@ next-env.d.ts
 /android/local.properties
 /ios/App/Pods
 /ios/App/Podfile.lock
+/dist/
+.vinext/
+.cloudflare/

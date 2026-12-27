@@ -15,7 +15,7 @@ import {
   setGroveItem,
 } from "@/lib/groveClientStore"
 import { SYNC_STATUS_EVENT } from "@/lib/syncStatus"
-import { isRodcroftHost } from "@/lib/hostApps"
+import { isRodcroftHost, isRodcroftProjectPath } from "@/lib/hostApps"
 import { warmInstalledRodcroftApp } from "@/lib/warmOfflineApp"
 import {
   getOfflinePendingCount,
@@ -294,7 +294,8 @@ export default function OfflineAppBootstrap() {
         if (reg.waiting && readOnline()) applyPendingUpdateWhenOnline(updateSW)
         window.setTimeout(checkForPushedUpdate, 1500)
         window.setTimeout(checkPublishedInterface, 1500)
-        window.setTimeout(prefetchShell, 800)
+        // Let the open page finish before saving other screens in the background.
+        window.setTimeout(prefetchShell, 8000)
       })
       .catch(() => {
         /* SW missing until production build generates public/sw.js */
@@ -311,7 +312,11 @@ export default function OfflineAppBootstrap() {
   }, [])
 
   useEffect(() => {
-    if (!isRodcroftHost(window.location.hostname)) return undefined
+    const rodcroftPage =
+      isRodcroftHost(window.location.hostname) || isRodcroftProjectPath(window.location.pathname)
+    if (!rodcroftPage) return undefined
+    const manifest = document.querySelector('link[rel="manifest"]')
+    if (manifest) manifest.setAttribute("href", "/rodcroft.webmanifest")
     if (isCapacitorNative()) return undefined
     if (window.matchMedia("(display-mode: standalone)").matches) return undefined
     if (window.navigator.standalone) return undefined

@@ -9,6 +9,9 @@ import { useEffect } from "react"
 export default function NonBlockingRouteLoading() {
   useEffect(() => {
     window.dispatchEvent(new Event("rodcroft-route-pending"))
+    return () => {
+      window.dispatchEvent(new Event("rodcroft-route-ready"))
+    }
   }, [])
 
   return null

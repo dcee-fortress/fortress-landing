@@ -1,4 +1,4 @@
-/** Render PDF pages to image data URLs for Gemini inline / Tesseract OCR. */
+/** Render PDF pages to image data URLs for Gemini inline reading. */
 
 const DEFAULT_MAX_PAGES = 4
 const RENDER_SCALE = 1.25

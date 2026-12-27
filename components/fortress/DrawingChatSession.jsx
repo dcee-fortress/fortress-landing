@@ -261,7 +261,7 @@ export default function DrawingChatSession({
     dataUrl,
     { corrections = '', drawingName = '', fingerprint = '', drawingFile = null, drawingFiles = null, signal } = {},
   ) => {
-    // Gemini whenever this device is online. Tesseract runs only offline, or after Gemini fails.
+    // Gemini whenever this device is online. Offline uploads wait for a connection.
     const preferLocal = !online || !readOnline()
     const files = drawingFiles?.length
       ? drawingFiles
@@ -275,13 +275,12 @@ export default function DrawingChatSession({
       makeMsg(
         'assistant',
         preferLocal
-          ? 'Reading the drawing on this device (offline / local OCR)…'
+          ? 'No connection to Fortress, check WiFi and upload again'
           : 'Trying Fortress...',
       ),
     )
     try {
       const extracted = await extractSteelSchedule(dataUrl, {
-        provider: preferLocal ? 'tesseract' : 'gemini',
         corrections,
         drawingFiles: files?.length ? files : undefined,
         fingerprint,
@@ -303,13 +302,11 @@ export default function DrawingChatSession({
       if (extracted?.warning) {
         pushMessages(makeMsg('assistant', extracted.warning))
       }
-      if (extracted?.needsApiKey || extracted?.offline) {
+      if (extracted?.needsApiKey) {
         pushMessages(
           makeMsg(
             'assistant',
-            extracted?.needsApiKey
-              ? 'Fortress cloud reading is not set up (or unreachable). I read this drawing on-device with Tesseract OCR using the same take-off logic.'
-              : 'Google was unreachable — I read this drawing on-device with Tesseract OCR using the same schedule logic. Check quantities against the plan.',
+            'Fortress cloud reading is not set up on the server. Upload the drawing again after it is configured.',
           ),
         )
       }
@@ -364,7 +361,7 @@ export default function DrawingChatSession({
       event.target.value = ''
       return
     }
-    // Upload always proceeds locally; vision falls back to Tesseract when Gemini/network fails.
+    // Upload proceeds, then Fortress cloud vision reads the drawing.
     const consumed = onConsumeFreeUpload?.()
     if (consumed && consumed.ok === false) {
       event.target.value = ''
@@ -640,7 +637,7 @@ export default function DrawingChatSession({
       pushMessages(makeMsg('assistant', 'Upload a drawing first so I can apply corrections.'))
       return
     }
-    // Corrections run locally with Tesseract when offline / Gemini is down — do not block.
+    // Corrections still apply locally when a full re-read is not needed.
 
     // Lightweight local weight/price hints without full re-extract when possible
     const lower = text.toLowerCase()
@@ -874,8 +871,8 @@ export default function DrawingChatSession({
           <div className="gemini-key-help-card">
             <h2>Fortress cloud reading</h2>
             <p>
-              Cloud drawing vision needs a free Google AI Studio key on the server. While you set that
-              up, uploads still run with on-device Tesseract OCR.
+              Cloud drawing vision needs a free Google AI Studio key on the server. After that
+              key is set, upload the drawing again.
             </p>
             <ol>
               <li>

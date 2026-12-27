@@ -1790,7 +1790,7 @@ const yieldToUi = () =>
     }
   })
 
-/** Tesseract only when this device is actually offline. Online reads go to Gemini first. */
+/** Drawing reads need Fortress cloud vision. Offline uploads wait for a connection. */
 const preferLocalVision = () => !readOnline()
 
 const resolveProjectDrawingFile = async (project, cachedFile = null) => {
@@ -1905,7 +1905,7 @@ const loadFabPricing = () => {
   if (typeof window === 'undefined') return emptyFabPricing()
   try {
     const saved = { ...emptyFabPricing(), ...JSON.parse(storage.getItem(PRICING_KEY) || '{}') }
-    if (!saved.visionProvider || saved.visionProvider === 'openai' || saved.visionProvider === 'tesseract') {
+    if (!saved.visionProvider || saved.visionProvider === 'openai') {
       saved.visionProvider = 'gemini'
     }
     delete saved.visionApiKey
@@ -3501,7 +3501,7 @@ function FabricationCalculator({
     setNote('')
     setDrawingNote(
       localFirst
-        ? 'Updating take-off on this device (local OCR)…'
+        ? 'No connection to Fortress, check WiFi and upload again'
         : 'Trying Fortress...',
     )
     try {
@@ -3511,7 +3511,6 @@ function FabricationCalculator({
           : null
       if (drawingFile) drawingFileRef.current = drawingFile
       const extracted = await extractSteelSchedule(project.drawing, {
-        provider: localFirst ? 'tesseract' : 'gemini',
         corrections: text,
         drawingFiles: drawingFile ? [drawingFile] : undefined,
         fingerprint: project.drawingFingerprint,
@@ -3521,11 +3520,7 @@ function FabricationCalculator({
         return
       }
       applyVisionExtraction(extracted, { ...project, confirmNotes: text, schedule: [] }, { deferMeta: true })
-      setDrawingNote(
-        extracted?.offline
-          ? 'Take-off updated with on-device OCR. Review the script, then Confirm.'
-          : 'Take-off updated from your objections. Review the script, then Confirm.',
-      )
+      setDrawingNote('Take-off updated from your objections. Review the script, then Confirm.')
     } catch (error) {
       setDrawingNote(error?.message || 'Could not update from objections.')
     } finally {
@@ -3955,16 +3950,14 @@ function FabricationCalculator({
     setObjections('')
 
     const localFirst = preferLocalVision()
-    const provider = localFirst ? 'tesseract' : 'gemini'
     setAiBusy(true)
     setDrawingNote(
       localFirst
-        ? 'Reading plan on this device with Tesseract OCR…'
+        ? 'No connection to Fortress, check WiFi and upload again'
         : 'Trying Fortress...',
     )
     try {
       const extracted = await extractSteelSchedule(dataUrl, {
-        provider,
         drawingFiles: kind === 'pdf' ? [file] : undefined,
         fingerprint,
       })
@@ -3976,10 +3969,8 @@ function FabricationCalculator({
       if (extracted?.warning) setDrawingNote(extracted.warning)
       if (extracted?.needsApiKey) {
         setDrawingNote(
-          'Tesseract OCR finished locally with the same take-off logic. Fortress cloud reading will start when it is configured on the server.',
+          'Fortress cloud reading is not set up on the server. Upload the drawing again after it is configured.',
         )
-      } else if (extracted?.offline) {
-        setDrawingNote('On-device OCR finished (Fortress unreachable). Check quantities against the plan.')
       }
     } catch (error) {
       setDrawingNote(
@@ -3998,7 +3989,7 @@ function FabricationCalculator({
     setAiBusy(true)
     setDrawingNote(
       localFirst
-        ? 'Reading plan again on this device…'
+        ? 'No connection to Fortress, check WiFi and upload again'
         : 'Trying Fortress...',
     )
     try {
@@ -4008,7 +3999,6 @@ function FabricationCalculator({
           : null
       if (drawingFile) drawingFileRef.current = drawingFile
       const extracted = await extractSteelSchedule(project.drawing, {
-        provider: localFirst ? 'tesseract' : 'gemini',
         corrections: objections.trim(),
         drawingFiles: drawingFile ? [drawingFile] : undefined,
         fingerprint: project.drawingFingerprint,
@@ -4167,7 +4157,7 @@ function FabricationCalculator({
 
       {!online ? (
         <p className="fab-offline-banner" role="status">
-          Offline — calculator, saved quotes, and drawing uploads still work with on-device OCR (Tesseract). Live feeds,
+          Offline — calculator and saved quotes still work. Drawing reads, live feeds,
           WhatsApp, EcoCash, and app updates need internet data.
         </p>
       ) : null}
@@ -5592,7 +5582,7 @@ function FabricationCalculator({
         <main className="fab-home">
           <section className="fab-section">
             <h1>Documents</h1>
-            <p className="fab-note">Finished quotations and new drawing uploads both work offline (on-device OCR).</p>
+            <p className="fab-note">Finished quotations stay available offline. New drawing reads need an internet connection.</p>
             {projects.length ? (
               <div className="fab-saved">
                 {projects.map((item) => (
@@ -5662,7 +5652,7 @@ function FabricationCalculator({
               <p className="empty-note">No saved projects yet.</p>
             )}
             <h2>Remembered drawing formulas</h2>
-            <p className="fab-note">Saved drawings and formulas open offline. New uploads use on-device OCR when offline.</p>
+            <p className="fab-note">Saved drawings and formulas open offline. New drawing reads need an internet connection.</p>
             {loadDrawingTemplates().length ? (
               <div className="fab-saved">
                 {loadDrawingTemplates().map((item) => (

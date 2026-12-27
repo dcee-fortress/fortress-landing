@@ -29,7 +29,6 @@ export default function MaterialRegisterHubView({ projectId, projectName, kind }
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">{register.hubDescription}</p>
       </header>
 
       <div className="app-choice-grid">
@@ -37,28 +36,28 @@ export default function MaterialRegisterHubView({ projectId, projectName, kind }
           href={getMaterialRegisterPeriodHref(projectId, kind, "project-to-date")}
           icon="hard-hat"
           title="Project to date"
-          description={`${register.title} totals rolled up from every saved daily file. ${register.rollupNote}`}
+          description="Whole project"
           prefetch={false}
         />
         <ChoiceCard
           href={getMaterialRegisterPeriodHref(projectId, kind, "monthly")}
           icon="calendar-days"
           title={`Monthly ${register.noun}`}
-          description={`Each month's ${register.noun} added up from the daily files in that month.`}
+          description="Monthly files"
           prefetch={false}
         />
         <ChoiceCard
           href={getMaterialRegisterPeriodHref(projectId, kind, "weekly")}
           icon="calendar-range"
           title={`Weekly ${register.noun}`}
-          description={`Each week's ${register.noun} added up from the daily files in that week.`}
+          description="Weekly files"
           prefetch={false}
         />
         <ChoiceCard
           href={getMaterialRegisterPeriodHref(projectId, kind, "daily")}
           icon="clock"
           title={register.dailyTitle}
-          description="Open a saved day or press + to create today's file"
+          description="Daily files"
           prefetch={false}
         />
       </div>

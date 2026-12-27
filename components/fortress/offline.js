@@ -50,7 +50,7 @@ export const preferCacheFirstNavigation = () => {
 }
 
 export const offlineActionMessage = (action = 'do that') =>
-  `Connect to the internet to ${action}. Saved projects, drawings, quotes, and on-device OCR still work offline.`
+  `Connect to the internet to ${action}. Saved projects, drawings, and quotes still work offline.`
 
 export const NETWORK_ACTIONS = {
   post: 'upload a new post or testimonial',

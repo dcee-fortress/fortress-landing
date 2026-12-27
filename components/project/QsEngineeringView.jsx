@@ -23,9 +23,6 @@ export default function QsEngineeringView({ projectId, projectName }) {
         >
           {projectName}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Open valuations, HEAD QS OVERVIEW, QS schedules, and site reports for this project.
-        </p>
       </header>
 
       <div className="app-choice-grid">

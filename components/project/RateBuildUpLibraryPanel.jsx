@@ -6,7 +6,8 @@ import {
   buildRateBuildUpRowsForBoq,
   isGrandTotalRow,
   isPlantSubRow,
-  RATE_BUILD_UP_COLUMNS,
+  rateBuildUpColumnsForMode,
+  readRateBuildUpMode,
   resolveActualCostAnalysisRow,
   resolveGrandTotalRow,
 } from "@/lib/actualCostAnalysis"
@@ -103,14 +104,17 @@ export default function RateBuildUpLibraryPanel({
     return buildRateBuildUpRowsForBoq(selectedBoq.projectId, selectedBoq.boqId)
   }, [selectedBoq])
 
+  const contractMode = selectedBoq ? readRateBuildUpMode(selectedBoq.projectId) : "main"
+  const columns = useMemo(() => rateBuildUpColumnsForMode(contractMode), [contractMode])
+
   const resolvedRows = useMemo(() => {
     return previewRows.map((row) => {
       if (isGrandTotalRow(row)) {
-        return resolveGrandTotalRow(row, groupCostRows(previewRows, row.parentId))
+        return resolveGrandTotalRow(row, groupCostRows(previewRows, row.parentId), contractMode)
       }
-      return resolveActualCostAnalysisRow(row)
+      return resolveActualCostAnalysisRow(row, contractMode)
     })
-  }, [previewRows])
+  }, [previewRows, contractMode])
 
   if (!open) return null
 
@@ -221,7 +225,7 @@ export default function RateBuildUpLibraryPanel({
               <table className="w-full min-w-[2100px] border-collapse text-sm">
                 <thead className="sticky top-0 z-20">
                   <tr className="border-b-2 border-zinc-900 bg-zinc-900 text-left text-white">
-                    {RATE_BUILD_UP_COLUMNS.map((column) => (
+                    {columns.map((column) => (
                       <th
                         key={column.key}
                         className={`sticky top-0 z-20 bg-zinc-900 px-3 py-3 font-semibold ${
@@ -258,7 +262,7 @@ export default function RateBuildUpLibraryPanel({
                                 : "bg-white"
                         } ${grand ? "" : "cursor-pointer"}`}
                       >
-                        {RATE_BUILD_UP_COLUMNS.map((column) => (
+                        {columns.map((column) => (
                           <td
                             key={column.key}
                             className={`px-3 py-3 ${

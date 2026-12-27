@@ -34,10 +34,6 @@ export default function QsOverviewView({ projectId, projectName }) {
         <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 sm:text-3xl">
           {projectName}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Open QS overview for margin tables, material analysis, and project-to-date fuel consumed.
-          Rate analysis is for BOQ upload and Rate build up.
-        </p>
       </header>
 
       {pending.length > 0 ? (
@@ -66,13 +62,13 @@ export default function QsOverviewView({ projectId, projectName }) {
           href={`${getQsOverviewHref(projectId)}/margin-table`}
           icon="table"
           title="QS overview"
-          description="QS margin table, material analysis, and project-to-date fuel consumed"
+          description="Margins and fuel"
         />
         <ChoiceCard
           href={getRateAnalysisHubHref(projectId)}
           icon="chart-bar"
           title="Rate analysis"
-          description="Upload a BOQ, then open Rate build up for the rates used here"
+          description="BOQ and rates"
         />
       </div>
     </div>

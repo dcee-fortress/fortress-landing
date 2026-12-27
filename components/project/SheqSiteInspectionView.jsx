@@ -29,9 +29,6 @@ export default function SheqSiteInspectionView({ projectId, projectName }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Choose daily, weekly, or monthly inspection files to enter observations and recommendations.
-        </p>
       </header>
 
       <div className="app-choice-grid">

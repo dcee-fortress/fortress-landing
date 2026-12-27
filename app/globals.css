@@ -1032,6 +1032,19 @@ body {
     -webkit-overflow-scrolling: touch;
 }
 
+.rate-build-up-scroll {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-x pan-y;
+}
+
+@media (max-width: 639px) {
+    .rate-build-up-scroll input,
+    .rate-build-up-scroll textarea {
+        font-size: 16px;
+    }
+}
+
 #nl-badge-frame,
 iframe[title="Powered by Netlify"] {
     display: none !important;

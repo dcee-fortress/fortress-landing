@@ -1,12 +1,14 @@
 "use client"
 
 import { useEffect } from "react"
-import { isRodcroftHost } from "@/lib/hostApps"
+import { isRodcroftHost, isRodcroftProjectPath } from "@/lib/hostApps"
 
 /** The open address owns the tab name. Fortress never titles itself Rodcroft. */
 export default function HostDocumentTitle() {
   useEffect(() => {
-    document.title = isRodcroftHost(window.location.hostname) ? "Rodcroft" : "Fortress"
+    const rodcroft =
+      isRodcroftHost(window.location.hostname) || isRodcroftProjectPath(window.location.pathname)
+    document.title = rodcroft ? "Rodcroft" : "Fortress"
   }, [])
   return null
 }

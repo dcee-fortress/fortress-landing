@@ -10,6 +10,7 @@ import { formatMaterialAmount, formatMaterialCurrencyAmount } from "@/lib/plantC
 import { getProjectStatusRows, summarizeProjectStatusRows } from "@/lib/projectStatus"
 
 const COLUMNS = [
+  { key: "billNo", label: "Bill number", align: "left" },
   { key: "activityDescription", label: "Activity description", align: "left" },
   { key: "unit", label: "Unit", align: "left" },
   { key: "boqQuantity", label: "BOQ quantity (target)", align: "right", kind: "quantity" },
@@ -48,13 +49,6 @@ function ProjectStatusTable({ projectId }) {
     <section className="space-y-3">
       <div>
         <h2 className="text-lg font-semibold tracking-tight text-zinc-900">Project to date status</h2>
-        <p className="max-w-3xl text-sm text-zinc-500">
-          Each activity is the one on project to date valuations. BOQ quantity and contract sum
-          come from the uploaded BOQ. Quantity done to date is the cumulative production. % completed
-          is quantity done ÷ BOQ quantity × 100. % left is 100% minus % completed. Money done to
-          date is the cumulative actual cost from the margin table. Money left to claim is the BOQ
-          cost minus that cumulative cost.
-        </p>
       </div>
       <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
         <div className="max-h-[calc(100dvh-var(--app-header-height)-1rem)] overflow-auto overscroll-contain">
@@ -107,7 +101,7 @@ function ProjectStatusTable({ projectId }) {
             {rows.length > 0 ? (
               <tfoot>
                 <tr className="bg-zinc-50 font-semibold">
-                  <td colSpan={6} className="border border-zinc-200 px-3 py-3 text-zinc-900">
+                  <td colSpan={7} className="border border-zinc-200 px-3 py-3 text-zinc-900">
                     Totals
                   </td>
                   <td className="border border-zinc-200 px-3 py-3 text-right tabular-nums text-zinc-900">

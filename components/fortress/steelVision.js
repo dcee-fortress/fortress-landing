@@ -10,6 +10,7 @@ import {
 } from './rcColumnFormula.js'
 import { matchProductPrice } from './productPriceList.js'
 import { buildDrawingSignature, lookupDrawingMemory, rememberDrawingMemory } from './drawingMemory.js'
+import { storeDrawingFiles } from './drawingFiles.js'
 
 export const FAB_MASTER_KEY = 'fortress-fab-master-template-v1'
 
@@ -627,7 +628,6 @@ export const MAX_GEMINI_PDF_PAGES = 1000
 /** Keeps the photo's data URL under the vision server's inline size cap. */
 export const MAX_VISION_IMAGE_BYTES = 8 * 1024 * 1024
 const VISION_PDF_CHUNK_BYTES = 4 * 1024 * 1024
-const TESSERACT_PDF_PAGES = 4
 
 const emptyVisionBuckets = () => ({
   columns: [],
@@ -1045,7 +1045,7 @@ export const extractSteelScheduleWithGemini = async (
       timeout.code = 'GEMINI_TIMEOUT'
       throw timeout
     }
-    if (shouldFallbackToTesseract(null, payload) || payload?.error === 'Fortress is unreachable' || payload?.error === 'Google unreachable') {
+    if (payload?.fallback || payload?.needsApiKey || payload?.error === 'Fortress is unreachable' || payload?.error === 'Google unreachable') {
       const unreachable = new Error(payload?.error || 'Google unreachable')
       unreachable.code = payload?.code || (payload?.needsApiKey ? 'GEMINI_NOT_CONFIGURED' : 'GOOGLE_UNREACHABLE')
       unreachable.fallback = true
@@ -1060,7 +1060,7 @@ export const extractSteelScheduleWithGemini = async (
         )
       }
       const err = new Error(payload?.error || 'Vision server failed')
-      if (shouldFallbackToTesseract(err, payload)) {
+      if (payload?.fallback || payload?.needsApiKey || response.status === 502 || response.status === 503) {
         err.fallback = true
         err.code = payload?.code || 'GOOGLE_UNREACHABLE'
         err.needsApiKey = Boolean(payload?.needsApiKey)
@@ -1115,7 +1115,7 @@ export const extractSteelScheduleWithGemini = async (
   return merged
 }
 
-/** Pull steel schedule rows from OCR / table text (Tesseract). */
+/** Pull steel schedule rows from drawing table text. */
 export const parseSteelScheduleFromOcrText = (rawText = '') => {
   const text = String(rawText || '')
     .replace(/\r/g, '\n')
@@ -1297,14 +1297,8 @@ export const parseSteelScheduleFromOcrText = (rawText = '') => {
     building,
     gate: null,
     ...buckets,
-    notes: 'Parsed on-device with Tesseract OCR (free). Check quantities against the drawing.',
+    notes: 'Parsed from the drawing text. Check quantities against the drawing.',
   }
-}
-
-/** Browser ESM bundle + /public/tesseract assets — avoids Node worker → node-fetch → whatwg-url. */
-const recognizeImagesWithTesseract = async (imageDataUrls, { signal } = {}) => {
-  const { recognizeImagesWithTesseract: run } = await import('./tesseractOcr.js')
-  return run(imageDataUrls, { signal })
 }
 
 /** Offline, a Gemini 503, or a read that timed out. Not a bad drawing. */
@@ -1316,84 +1310,6 @@ export const isGeminiConnectionFailure = (error, payload = null) => {
   if (status === 503 || status === 504) return true
   const msg = String(error?.message || payload?.error || '')
   return /offline|unreachable|failed to fetch|network|timed out|timeout|\b503\b/i.test(msg)
-}
-
-/** True when Gemini/network failed in a way that on-device OCR can continue. */
-export const shouldFallbackToTesseract = (error, payload = null) => {
-  if (error?.code === 'GEMINI_TIMEOUT' || payload?.code === 'GEMINI_TIMEOUT') return true
-  if (payload?.fallback || payload?.needsApiKey) return true
-  if (error?.fallback || error?.code === 'GOOGLE_UNREACHABLE' || error?.code === 'GEMINI_NOT_CONFIGURED') {
-    return true
-  }
-  const msg = String(error?.message || payload?.error || '')
-  return /google unreachable|offline|vision server|fetch failed|not configured|GEMINI_API_KEY|no longer available|not found for API version|Failed to resolve module specifier|network|503|502|failed to fetch/i.test(
-    msg,
-  )
-}
-
-export const extractSteelScheduleWithTesseract = async (
-  dataUrl,
-  { drawingFiles, fingerprint = '', signal } = {},
-) => {
-  throwIfAborted(signal)
-  const { mime, stub } = splitDataUrl(dataUrl)
-  let text = ''
-  let pageCount = 1
-  let cacheKey = fingerprint
-
-  if (/pdf/i.test(mime)) {
-    const { fingerprintPdfBytes, pdfFirstPagesAsDataUrls } = await import('./pdfPageImages.js')
-    const { readCachedPdfOcr, writeCachedPdfOcr } = await import('./pdfOcrCache.js')
-    const file = stub
-      ? requirePdfDrawingFile(drawingFiles, 0)
-      : drawingFiles?.[0] || dataUrlToPdfFile(dataUrl, 'drawing.pdf')
-    if (!cacheKey) cacheKey = await fingerprintPdfBytes(file)
-    const cached = await readCachedPdfOcr(cacheKey)
-    if (cached?.text) {
-      text = cached.text
-      pageCount = cached.pageCount || 2
-    } else {
-      const { pdfPageCount } = await import('./pdfPageImages.js')
-      const totalPages = await pdfPageCount(file, { signal })
-      const pages = await pdfFirstPagesAsDataUrls(file, { maxPages: TESSERACT_PDF_PAGES, signal })
-      if (!pages.length) {
-        return visionWarningSchedule(
-          'On-device reading could not open this PDF. Upload a clearer file, or try again online so Fortress can read it. The app is still open.',
-        )
-      }
-      pageCount = pages.length
-      text = await recognizeImagesWithTesseract(pages, { signal })
-      if (totalPages > TESSERACT_PDF_PAGES) {
-        text = `${text}\n\n[Only the first ${TESSERACT_PDF_PAGES} of ${totalPages} pages were read on this device.]`
-      }
-      await writeCachedPdfOcr(cacheKey, { text, pageCount, source: 'tesseract' })
-    }
-  } else {
-    if (stub || !dataUrl || dataUrl.endsWith('base64,')) {
-      return visionWarningSchedule('Drawing image data is missing. Re-upload the plan and try again. The app is still open.')
-    }
-    text = await recognizeImagesWithTesseract([dataUrl], { signal })
-  }
-
-  if (!String(text || '').trim()) {
-    return visionWarningSchedule(
-      'On-device reading could not read any text from this drawing. Try a clearer photo, or upload again online so Fortress can read it. The app is still open.',
-    )
-  }
-
-  const schedule = parseSteelScheduleFromOcrText(text)
-  if (schedule?.source === 'warning') return schedule
-  const pageNote =
-    pageCount > 0 && /Only the first/.test(text)
-      ? ` Only the first ${TESSERACT_PDF_PAGES} pages were read on this device.`
-      : ''
-  return {
-    ...schedule,
-    notes: `${schedule.notes || ''} On-device OCR (Tesseract) — same take-off logic as cloud vision; check quantities against the drawing.${pageNote}`.trim(),
-    source: schedule.source || 'schedule_read',
-    offline: true,
-    warning: pageNote.trim() || undefined,
-  }
 }
 
 const scheduleMemberCount = (schedule) =>
@@ -1431,17 +1347,14 @@ const rememberedSchedule = (memory, signature) => {
 
 export const extractSteelSchedule = async (
   dataUrl,
-  { provider = 'tesseract', corrections = '', drawingFiles, fingerprint, signal, onProgress } = {},
+  { corrections = '', drawingFiles, fingerprint, signal, onProgress } = {},
 ) => {
-  const mode = provider === 'openai' ? 'gemini' : provider || 'tesseract'
   const limit = drawingLimitWarning(drawingFiles?.[0])
   if (limit) return visionWarningSchedule(limit)
   if (!readOnline()) return visionWarningSchedule(GEMINI_CONNECTION_MESSAGE)
+  void storeDrawingFiles(drawingFiles)
 
   try {
-    if (mode === 'tesseract') {
-      return await extractSteelScheduleWithTesseract(dataUrl, { drawingFiles, fingerprint, signal })
-    }
     let signature = null
     try {
       signature = await buildDrawingSignature({
@@ -1489,18 +1402,11 @@ export const extractSteelSchedule = async (
       }
       if (isCapacityError(error)) return visionWarningSchedule(friendlyReadError(error))
       if (isGeminiConnectionFailure(error)) return visionWarningSchedule(GEMINI_CONNECTION_MESSAGE)
-      // Missing key or a retired model can still use on-device Tesseract.
-      if (shouldFallbackToTesseract(error)) {
-        const schedule = await extractSteelScheduleWithTesseract(dataUrl, {
-          drawingFiles,
-          fingerprint,
-          signal,
-        })
-        if (schedule?.source === 'warning') return schedule
-        if (error?.needsApiKey || error?.code === 'GEMINI_NOT_CONFIGURED') {
-          schedule.needsApiKey = true
-          schedule.notes = `${schedule.notes || ''} Fortress cloud reading is not set up; OCR ran locally for now.`.trim()
-        }
+      if (error?.needsApiKey || error?.code === 'GEMINI_NOT_CONFIGURED') {
+        const schedule = visionWarningSchedule(
+          'Fortress cloud reading is not set up on the server. Upload the drawing again after it is configured. The app is still open.',
+        )
+        schedule.needsApiKey = true
         return schedule
       }
       return visionWarningSchedule(friendlyReadError(error))

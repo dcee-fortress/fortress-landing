@@ -44,15 +44,6 @@ export default function CeoDashboardsView({ projectId, projectName }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-3xl text-sm text-zinc-500 sm:text-base">
-          Project to date valuations. For Chadcombe, production is the cumulative quantity and
-          the actual rate is the rate build-up actual rate for that activity. Bill cost is that
-          quantity times the bill rate. Allowable cost is that quantity times the allowable rate.
-          A saved daily valuation adds its cost, and the actual rate becomes actual cost divided
-          by production. Main contractor
-          margin is bill cost minus actual cost. Subcontractor margin is allowable cost minus
-          actual cost. Margin and margin % at 15% and below are red. Above 15% is green.
-        </p>
         </div>
         <ExportPdfButton
           onClick={() => exportPage("download")}

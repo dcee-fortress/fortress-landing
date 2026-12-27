@@ -258,10 +258,6 @@ export default function HomeMenu({ projectId }) {
         <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 sm:text-3xl lg:text-4xl">
           Select a department
         </h1>
-        <p className="text-sm text-zinc-500 sm:text-base">
-          Open Quantity Survey or Site control for current project tools, or Safety &amp; Health for
-          upcoming modules.
-        </p>
       </header>
 
       {showStack ? (

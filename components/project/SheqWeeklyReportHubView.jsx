@@ -29,10 +29,6 @@ export default function SheqWeeklyReportHubView({ projectId, projectName }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Choose Actual Progress Report for the full weekly SHEQ report, or Target Weekly SHEQ
-          report for the document-only plan.
-        </p>
       </header>
 
       <div className="app-choice-grid">

@@ -9,20 +9,17 @@ import { usePathname } from "next/navigation"
  */
 export default function RouteOpenLoadingIndicator() {
   const pathname = usePathname()
-  const [visible, setVisible] = useState(false)
-
-  useEffect(() => {
-    setVisible(false)
-  }, [pathname])
+  const [fromPath, setFromPath] = useState("")
+  const visible = Boolean(fromPath) && fromPath === pathname
 
   useEffect(() => {
     let hideTimer = 0
 
     const show = () => {
-      setVisible(true)
+      setFromPath(window.location.pathname)
       window.clearTimeout(hideTimer)
       // Safety: never leave the spinner spinning forever.
-      hideTimer = window.setTimeout(() => setVisible(false), 45_000)
+      hideTimer = window.setTimeout(() => setFromPath(""), 45_000)
     }
 
     const onClick = (event) => {
@@ -50,14 +47,20 @@ export default function RouteOpenLoadingIndicator() {
     }
 
     const onPending = () => show()
+    const onReady = () => {
+      window.clearTimeout(hideTimer)
+      setFromPath("")
+    }
 
     document.addEventListener("click", onClick, true)
     window.addEventListener("popstate", onPending)
     window.addEventListener("rodcroft-route-pending", onPending)
+    window.addEventListener("rodcroft-route-ready", onReady)
     return () => {
       document.removeEventListener("click", onClick, true)
       window.removeEventListener("popstate", onPending)
       window.removeEventListener("rodcroft-route-pending", onPending)
+      window.removeEventListener("rodcroft-route-ready", onReady)
       window.clearTimeout(hideTimer)
     }
   }, [])

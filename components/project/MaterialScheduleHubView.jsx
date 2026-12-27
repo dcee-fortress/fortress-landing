@@ -31,9 +31,6 @@ export default function MaterialScheduleHubView({ projectId, projectName }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Open material planned, material received, material on site, or material analysis.
-        </p>
       </header>
 
       <div className="app-choice-grid">
@@ -51,14 +48,14 @@ export default function MaterialScheduleHubView({ projectId, projectName }) {
           href={getMaterialSiteHref(projectId)}
           icon="warehouse"
           title="Material on site"
-          description="Edit material brought on site and material used. Material left is brought on site minus material used."
+          description="Brought, used, left"
           prefetch={false}
         />
         <ChoiceCard
           href={getMaterialAnalysisHref(projectId)}
           icon="chart-bar"
           title="Material analysis"
-          description="Daily and project to date material description, cost planned, cost spent, and cost remaining."
+          description="Planned and spent"
           prefetch={false}
         />
       </div>

@@ -29,9 +29,6 @@ export default function GoodsAcquiredView({ projectId, projectName }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Open project to date or daily bulk fuel inserted in tank. Daily files are created with + and their quantities roll into project to date and fuel left.
-        </p>
       </header>
 
       <div className="app-choice-grid">

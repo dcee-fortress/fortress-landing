@@ -30,9 +30,6 @@ export default function CashBookView({ projectId, projectName, bookId }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Choose a {book.name} period to view or enter records.
-        </p>
       </header>
 
       <div className="app-choice-grid">

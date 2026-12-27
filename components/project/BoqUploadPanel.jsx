@@ -17,6 +17,7 @@ import {
   formatBoqRate,
   getProjectBoqs,
   parseBoqFile,
+  rememberProjectBoqTemplate,
   removeProjectBoq,
   updateProjectBoqItems,
   updateProjectBoqName,
@@ -213,6 +214,7 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
 
     // Snapshot this project's rate build-up before BOQ removal so re-upload restores cells.
     rememberRateBuildUpRows(projectId, readActualCostAnalysisRows(projectId))
+    rememberProjectBoqTemplate(projectId)
 
     const removed = removeProjectBoq(projectId, boq.id)
     if (!removed) {
@@ -247,10 +249,6 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
             <h2 className="text-sm font-semibold uppercase tracking-wide text-emerald-900">
               Upload a BOQ
             </h2>
-            <p className="mt-1 text-sm text-emerald-950/80">
-              Upload a bill of quantities as PDF or Excel. The app reads bill number, description, unit, and
-              BOQ quantity. Enter daily production separately in Rate build up.
-            </p>
             {projectBoqs.length > 0 ? (
               <ul className="mt-3 space-y-2">
                 {projectBoqs.map((boq) => (
@@ -277,7 +275,14 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
                     <div className="flex shrink-0 flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => setViewBoq(templateBoq(projectId, boq))}
+                        onClick={() => {
+                          const rated = templateBoq(projectId, boq)
+                          setViewBoq(rated)
+                          const descriptionsChanged = (rated?.items ?? []).some(
+                            (item, index) => item.itemName !== boq.items?.[index]?.itemName
+                          )
+                          if (descriptionsChanged) updateProjectBoqItems(projectId, boq.id, rated.items)
+                        }}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-medium text-emerald-900 transition hover:bg-emerald-50"
                       >
                         <Icon name="table" size={14} />
@@ -322,9 +327,6 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
               <Icon name="file-down" size={16} />
               {isUploading ? "Reading BOQ…" : "Upload PDF"}
             </button>
-            <p className="max-w-[14rem] text-right text-[11px] leading-snug text-emerald-900/70">
-              PDF preferred. Excel / CSV also accepted. Opens Rate build up from these BOQ rows.
-            </p>
           </div>
         </div>
 
@@ -334,11 +336,6 @@ export default function BoqUploadPanel({ projectId, projectName = "Project", onU
               <div className="border-b border-emerald-100 px-3 py-2 text-sm font-semibold text-emerald-950">
                 BOQ template
               </div>
-              <p className="border-b border-emerald-100 px-3 py-2 text-xs text-emerald-900/80">
-                Uploaded values are bill number, description, unit, and BOQ quantity. Bill rate and allowable
-                rate come from the saved Rate build-up for the same activity. Bill cost = bill rate × BOQ
-                quantity. Allowable cost = allowable rate × BOQ quantity.
-              </p>
               <div className="border-b border-emerald-100 px-3 py-2">
                 <ActivityBillSearch
                   inputId="uploaded-boq-template-search"

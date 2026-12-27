@@ -587,9 +587,7 @@ export default function RodcroftTemplate({
             <header className="rc-section-header">
               <p className="rc-eyebrow">{currentProject.name}</p>
               <h1>Select a department</h1>
-              <p className="rc-sub">
-                Open Quantity Survey or Engineering for current project tools, or Safety &amp; Health for upcoming modules.
-              </p>
+             
             </header>
 
             <div className="rc-choice-grid">
@@ -603,7 +601,7 @@ export default function RodcroftTemplate({
                 </span>
                 <div>
                   <h2>Engineering</h2>
-                  <p>Executive overview: Cumulative Valuations, Material Analysis, Fuel Analysis, and Workers</p>
+                  <p>Valuations and status</p>
                 </div>
               </button>
 
@@ -617,7 +615,7 @@ export default function RodcroftTemplate({
                 </span>
                 <div>
                   <h2>Quantity Survey</h2>
-                  <p>Valuations, QS schedules, plant on site, and site reports</p>
+                  <p>QS tools</p>
                 </div>
               </button>
 
@@ -631,7 +629,7 @@ export default function RodcroftTemplate({
                 </span>
                 <div>
                   <h2>Safety &amp; Health</h2>
-                  <p>Site staff attendance, induction &amp; plant registers, and safety modules</p>
+                  <p>Safety modules</p>
                 </div>
               </button>
             </div>

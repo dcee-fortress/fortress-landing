@@ -126,6 +126,24 @@ export default function MaterialScheduleFormulaCell({
     sourceRef.current = source
   }, [source])
 
+  // Undo and redo replace the saved cell from outside this input. Drop the typed
+  // text so the restored amount can show, including while the cell is focused.
+  useEffect(() => {
+    const incoming = formulaText || storedText
+    const emitted = String(lastEmittedRef.current ?? "")
+    if (emitted && (incoming === emitted || storedText === emitted || formulaText === emitted)) {
+      return
+    }
+    if (!dirtyRef.current && liveText === null && !pinnedRef.current) return
+    dirtyRef.current = false
+    pinnedRef.current = null
+    lastEmittedRef.current = incoming
+    const nextDraft = formulaText || String(rawValue ?? "")
+    draftRef.current = nextDraft
+    setDraft(nextDraft)
+    setLiveText(null)
+  }, [formulaText, rawValue, storedText])
+
   const fitWrappedHeight = () => {
     const el = inputRef.current
     if (!el || el.tagName !== "TEXTAREA") return

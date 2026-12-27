@@ -24,10 +24,6 @@ export default function QsMarginTableView({ projectId, projectName }) {
         <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 sm:text-3xl">
           {projectName}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Open a period to see the QS margin table, then material analysis and project-to-date fuel
-          consumed on the same page.
-        </p>
       </header>
 
       <section className="space-y-3">

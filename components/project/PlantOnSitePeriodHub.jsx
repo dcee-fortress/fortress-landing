@@ -34,7 +34,6 @@ export default function PlantOnSitePeriodHub({ projectId, projectName, module })
           {module.title}
         </p>
         <h1 className="text-3xl font-semibold tracking-tight text-zinc-900">{projectName}</h1>
-        <p className="max-w-2xl text-zinc-500">{module.hubDescription}</p>
       </header>
 
       {isPlantHours && projectToDateSummary ? (
@@ -56,7 +55,15 @@ export default function PlantOnSitePeriodHub({ projectId, projectName, module })
                 ? item.shortLabel
                 : `${item.shortLabel} ${module.title}`
             }
-            description={module.periodListDescriptions?.[item.period] ?? item.description}
+            description={
+              item.period === "project-to-date"
+                ? "Whole project"
+                : item.period === "monthly"
+                  ? "Monthly files"
+                  : item.period === "weekly"
+                    ? "Weekly files"
+                    : "Daily files"
+            }
             iconClassName={
               module.accentIconClass?.includes("orange")
                 ? "app-icon-tile--orange"

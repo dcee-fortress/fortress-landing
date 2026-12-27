@@ -23,9 +23,6 @@ export default function SafetyReportsView({ projectId, projectName }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Open a SHEQ report type to view or enter site inspection and incident records.
-        </p>
       </header>
 
       <div className="app-choice-grid">

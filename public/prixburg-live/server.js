@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const root = __dirname;
+const root = process.cwd();
 const port = Number(process.env.PORT) || 8080;
 const mime = {
     '.html': 'text/html; charset=utf-8',

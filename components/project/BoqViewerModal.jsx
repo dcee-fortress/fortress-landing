@@ -7,6 +7,7 @@ import { readRateBuildUpMode } from "@/lib/actualCostAnalysis"
 import { formatBoqRate, parseBoqRateInput } from "@/lib/boqData"
 import { calculateBoqBillCost } from "@/lib/boqBillCost.mjs"
 import { billNumberForBoqItem } from "@/lib/boqNumberedRows"
+import { isBillDisplayRow, withBillSectionTotals } from "@/lib/boqBillSections"
 
 function GrowingTextarea({ value, onChange, ariaLabel, className }) {
   const ref = useRef(null)
@@ -148,6 +149,19 @@ function BoqViewerModalContent({
         .filter((item) => item.description),
     [draftItems]
   )
+  const displayItems = useMemo(
+    () =>
+      withBillSectionTotals(draftItems, {
+        billOf: (item) => item.itemNo,
+        costOf: (item) => ({
+          billCost: draftCost(item),
+          allowableCost: draftAllowableCost(item),
+          actualCost: draftActualCost(item),
+          directCost: draftActualCost(item),
+        }),
+      }),
+    [draftItems]
+  )
 
   const updateItem = (itemId, field, value) => {
     setDraftItems((current) =>
@@ -217,12 +231,7 @@ function BoqViewerModalContent({
               {boq.name}
             </h2>
             <p className="mt-1 text-sm text-zinc-500">
-              {editable
-                ? subcontractor
-                  ? "Edit descriptions, unit, and quantity. Actual rate, bill rate, and allowable rate come from Rate build up. Actual cost = actual rate × quantity. Bill cost = bill rate × quantity. Allowable rate = Allowable % × bill rate. Allowable cost = Allowable % × bill cost."
-                  : "Main contractor mode. Edit descriptions, unit, and quantity. Actual rate and bill rate come from Rate build up. Actual cost = actual rate × quantity. Bill cost = bill rate × quantity."
-                : null}
-              {boq.fileName ? `${editable ? " " : ""}${boq.fileName} · ` : ""}
+              {boq.fileName ? `${boq.fileName} · ` : ""}
               {draftItems.length} item{draftItems.length === 1 ? "" : "s"}
             </p>
           </div>
@@ -269,10 +278,10 @@ function BoqViewerModalContent({
                   BOQ quantity
                 </th>
                 <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
-                  Actual rate
+                  Direct rate
                 </th>
                 <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
-                  Actual cost
+                  Direct costs
                 </th>
                 <th className="sticky top-0 z-30 border border-zinc-200 bg-zinc-100 px-3 py-2 text-right font-semibold text-zinc-800 shadow-[0_1px_0_0_rgb(228,228,231)]">
                   Bill rate
@@ -298,14 +307,47 @@ function BoqViewerModalContent({
               </tr>
             </thead>
             <tbody>
-              {draftItems.map((item) => (
+              {displayItems.map((item) => (
                 <tr
                   key={item.id}
                   data-boq-item-id={item.id}
                   className={`align-top ${
-                    item.id === activeItemId ? "bg-emerald-50 ring-2 ring-inset ring-emerald-500" : "bg-white"
+                    isBillDisplayRow(item)
+                      ? "bg-zinc-100 font-semibold"
+                      : item.id === activeItemId
+                        ? "bg-emerald-50 ring-2 ring-inset ring-emerald-500"
+                        : "bg-white"
                   }`}
                 >
+                  {isBillDisplayRow(item) ? (
+                    <>
+                      <td className="border border-zinc-200 px-2 py-1.5" />
+                      <td className="border border-zinc-200 px-2 py-1.5" colSpan={2}>
+                        {item.itemName}
+                      </td>
+                      <td className="border border-zinc-200 px-2 py-1.5" />
+                      <td className="border border-zinc-200 px-2 py-1.5" />
+                      <td className="border border-zinc-200 px-2 py-1.5 text-right tabular-nums">
+                        {item.actualCost == null || item.actualCost === "" ? "" : formatBoqRate(item.actualCost)}
+                      </td>
+                      <td className="border border-zinc-200 px-2 py-1.5" />
+                      <td className="border border-zinc-200 px-2 py-1.5 text-right tabular-nums">
+                        {item.billCost == null || item.billCost === "" ? "" : formatBoqRate(item.billCost)}
+                      </td>
+                      {subcontractor ? (
+                        <>
+                          <td className="border border-zinc-200 px-2 py-1.5" />
+                          <td className="border border-zinc-200 px-2 py-1.5 text-right tabular-nums">
+                            {item.allowableCost == null || item.allowableCost === ""
+                              ? ""
+                              : formatBoqRate(item.allowableCost)}
+                          </td>
+                        </>
+                      ) : null}
+                      {editable && onSave ? <td className="border border-zinc-200 px-2 py-1.5" /> : null}
+                    </>
+                  ) : (
+                  <>
                   <td className="border border-zinc-200 px-2 py-1.5 align-top w-24 max-w-[7rem] whitespace-normal break-words [overflow-wrap:anywhere]">
                     {editable ? (
                       <GrowingTextarea
@@ -426,6 +468,8 @@ function BoqViewerModalContent({
                       </button>
                     </td>
                   ) : null}
+                  </>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -436,8 +480,7 @@ function BoqViewerModalContent({
           {saveError ? <p className="mb-2 text-sm text-red-600">{saveError}</p> : null}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-zinc-600">
-              Delete a row to remove it from this BOQ, Rate build up, and other pages that use these
-              descriptions. Rates come from Rate build up. Bill cost = bill rate × BOQ quantity.
+              Delete removes the row from this BOQ.
             </p>
             {editable && onSave ? (
               <div className="flex shrink-0 gap-2">

@@ -34,7 +34,6 @@ export const RC_COLUMN_DEFAULT_RATES = {
   formworkPerM2: '15',
   rcWasteFactor: '1.10',
   rcMarginPercent: '15',
-  floorHeightM: '3.0',
 }
 
 /** Standard stock length contractors buy in Zim (except Y8 coils). */
@@ -194,8 +193,9 @@ export const normalizeRebarSize = (raw = '') => {
   const t = String(raw || '')
     .toUpperCase()
     .replace(/\s+/g, '')
-  const hit = t.match(/Y?\s*(\d{1,2})/)
-  if (!hit) return String(raw || '').toUpperCase() || 'Y16'
+  const hit = t.match(/([YR])\s*(\d{1,2})/) || t.match(/^(\d{1,2})$/)
+  if (!hit) return String(raw || '').toUpperCase()
+  if (hit[1] === 'R' || hit[1] === 'Y') return `${hit[1]}${hit[2]}`
   return `Y${hit[1]}`
 }
 
@@ -278,14 +278,14 @@ const money = (value) => {
 }
 
 /**
- * Build editable schedule rows for the fab wizard from a vision extract
- * (or fall back to the D02 worked example totals).
+ * Build editable schedule rows for the fab wizard from a vision extract.
+ * Missing drawing values stay empty. Do not fill another project's sizes or totals.
  */
 export const buildRcColumnSchedule = (extracted = {}) => {
   const floorHeight =
     money(extracted?.building?.height_m) ||
     money(extracted?.floor_height_m) ||
-    D02_EXAMPLE.floorHeightM
+    0
 
   const storeys = Array.isArray(extracted?.storeys) && extracted.storeys.length
     ? extracted.storeys
@@ -367,15 +367,6 @@ export const buildRcColumnSchedule = (extracted = {}) => {
 
   rebarFromExtract.forEach(addInto)
 
-  // If vision only returned unit weights (0.395 etc.) with 0 length/weight, use full D02 totals.
-  const netAfterExtract = [...bySize.values()].reduce((s, r) => s + r.weightKg, 0)
-  if (!(netAfterExtract > 0)) {
-    bySize.clear()
-    d02TotalsBySize().forEach((row) =>
-      addInto({ ...row, weightFromDrawing: true }),
-    )
-  }
-
   // Fill only missing length or weight — never overwrite a Weight read from the drawing table
   bySize.forEach((row, size) => {
     const uw = row.unitWeight || unitWeightForSize(size)
@@ -391,28 +382,22 @@ export const buildRcColumnSchedule = (extracted = {}) => {
   const netSteelKg = [...bySize.values()].reduce((s, r) => s + r.weightKg, 0)
   const wasteFactor = money(RC_COLUMN_DEFAULT_RATES.rcWasteFactor) || 1.1
 
-  // Concrete + formwork from columns_rc / columns list, else worked example
+  // Concrete + formwork from the drawing, or from column sizes and height on THIS extract
   let concreteM3 = money(extracted?.concrete?.volume_m3)
   let formworkM2 = money(extracted?.formwork?.area_m2)
   const height = floorHeight
   const colList = extracted?.columns_rc || extracted?.rc_columns || []
   if ((!concreteM3 || !formworkM2) && Array.isArray(colList) && colList.length) {
     colList.forEach((col) => {
-      const size = col.size || D02_EXAMPLE.assumedMainSize
+      const size = col.size || ''
       const qty = money(col.qty) || 1
       const h = money(col.height_m) || height
+      if (!size || !(h > 0)) return
       concreteM3 += concreteVolumeM3(size, h, qty)
       formworkM2 += formworkAreaM2(size, h, qty)
     })
     concreteM3 = Number(concreteM3.toFixed(3))
     formworkM2 = Number(formworkM2.toFixed(2))
-  }
-  if (!(concreteM3 > 0)) {
-    // 0.23×0.46×3.0 × ~30 cols × 4 floors ≈ 38 m3
-    concreteM3 = 38
-  }
-  if (!(formworkM2 > 0)) {
-    formworkM2 = 496
   }
 
   const storeyLines =
@@ -425,17 +410,7 @@ export const buildRcColumnSchedule = (extracted = {}) => {
         totalLengthM: money(r.total_length_m || r.totalLengthM),
         weightKg: money(r.weight_kg || r.weightKg),
       })),
-    })) ||
-    D02_EXAMPLE.storeys.map((s) => ({
-      id: s.id,
-      label: s.label,
-      steelKg: s.steelKg,
-      rebar: s.rebar.map((r) => ({
-        size: r.size,
-        totalLengthM: r.totalLengthM,
-        weightKg: r.weightKg,
-      })),
-    }))
+    })) || []
 
   const schedule = [...bySize.values()]
     .sort((a, b) => Number(String(a.size).replace(/\D/g, '')) - Number(String(b.size).replace(/\D/g, '')))
@@ -474,9 +449,9 @@ export const buildRcColumnSchedule = (extracted = {}) => {
 
   schedule.push({
     id: 'concrete-c25',
-    role: 'Concrete C25',
+    role: extracted?.concrete?.grade ? `Concrete ${extracted.concrete.grade}` : 'Concrete',
     mark: '',
-    section: extracted?.concrete?.grade || D02_EXAMPLE.concreteGrade,
+    section: extracted?.concrete?.grade || '',
     unit: 'm3',
     qty: String(concreteM3),
     meters: '',
@@ -512,7 +487,7 @@ export const buildRcColumnSchedule = (extracted = {}) => {
     pricingUpdates: { ...RC_COLUMN_DEFAULT_RATES },
     notes:
       extracted?.notes ||
-      `${D02_EXAMPLE.drawing}. Formula: Weight = Unit Weight × Length. Add 10% wastage/laps + binding wire.`,
+      'Formula: Weight = Unit Weight × Length. Add 10% wastage/laps + binding wire.',
   }
 }
 
@@ -527,7 +502,7 @@ export const formatRcColumnScript = (project = {}) => {
   }
   lines.push('')
   lines.push('Per floor (weight):')
-  const storeys = project.rcStoreys?.length ? project.rcStoreys : D02_EXAMPLE.storeys
+  const storeys = project.rcStoreys?.length ? project.rcStoreys : []
   let steelSum = 0
   storeys.forEach((s) => {
     const kg = money(s.steelKg ?? s.steel_kg)
@@ -550,7 +525,7 @@ export const formatRcColumnScript = (project = {}) => {
     })
   if (steelSum > 0 || lengthSum > 0) {
     lines.push(
-      `• GRAND TOTAL: ${lengthSum ? `${lengthSum.toLocaleString()} m · ` : ''}${(steelSum || money(D02_EXAMPLE.totals.grandWeightKg)).toLocaleString()} kg`,
+      `• GRAND TOTAL: ${lengthSum ? `${lengthSum.toLocaleString()} m · ` : ''}${steelSum.toLocaleString()} kg`,
     )
   }
   lines.push('')
@@ -667,7 +642,7 @@ export const rcColumnQuote = (project, pricing = {}) => {
   })
   lines.push({
     section: 'concrete',
-    name: `Concrete ${concreteRow?.section || 'C25'}`,
+    name: `Concrete ${concreteRow?.section || ''}`.trim(),
     detail: `${concreteM3} m³ × ${concRate.toFixed(2)}/m³`,
     cost: concreteM3 * concRate,
     raw: concreteM3 * concRate,

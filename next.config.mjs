@@ -1,12 +1,5 @@
-import path from "node:path"
 import { fileURLToPath } from "node:url"
 import withSerwistInit from "@serwist/next"
-
-const rootDir = path.dirname(fileURLToPath(import.meta.url))
-const tesseractBrowserWorker = path.join(
-  rootDir,
-  "node_modules/tesseract.js/src/worker/browser/index.js",
-)
 
 const withSerwist = withSerwistInit({
   swSrc: "app/sw.js",
@@ -18,25 +11,7 @@ const withSerwist = withSerwistInit({
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   allowedDevOrigins: ['127.0.0.1', 'localhost'],
-  serverExternalPackages: ["better-sqlite3", "pg"],
-  // tesseract.js main entry requires ./worker/node (node-fetch → whatwg-url).
-  // Force the browser worker for client/Turbopack so SSR never pulls Node deps.
-  turbopack: {
-    resolveAlias: {
-      "tesseract.js/src/worker/node": {
-        browser: "tesseract.js/src/worker/browser",
-      },
-      "tesseract.js/src/worker/node/index.js": {
-        browser: "tesseract.js/src/worker/browser/index.js",
-      },
-      "node-fetch": {
-        browser: "./lib/emptyBrowserModule.js",
-      },
-      "whatwg-url": {
-        browser: "./lib/emptyBrowserModule.js",
-      },
-    },
-  },
+  serverExternalPackages: ["pg"],
   env: {
     NEXT_PUBLIC_GROVE_CODE_CHANNEL:
       process.env.VERCEL || process.env.VERCEL_ENV ? "live" : "local",
@@ -143,11 +118,6 @@ const nextConfig = {
   },
   webpack: (config, { dev, isServer }) => {
     config.resolve = config.resolve || {}
-    config.resolve.alias = {
-      ...config.resolve.alias,
-      "tesseract.js/src/worker/node": tesseractBrowserWorker,
-      "tesseract.js/src/worker/node/index.js": tesseractBrowserWorker,
-    }
     if (!isServer) {
       config.resolve.fallback = {
         ...config.resolve.fallback,

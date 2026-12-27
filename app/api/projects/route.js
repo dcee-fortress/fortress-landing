@@ -70,10 +70,17 @@ export async function POST(request) {
       const storage = await writeSharedValues(updates, {
         replaceKeys: Array.isArray(payload.replaceKeys) ? payload.replaceKeys : Object.keys(updates),
       })
+      const keys = {}
+      for (const key of Object.keys(updates)) {
+        if (typeof storage[key] === "string") keys[key] = storage[key]
+      }
+      if (typeof storage[STORAGE_UPDATED_AT_KEY] === "string") {
+        keys[STORAGE_UPDATED_AT_KEY] = storage[STORAGE_UPDATED_AT_KEY]
+      }
       return withCors(
         Response.json({
           ok: true,
-          storage,
+          keys,
           updatedAt: storage[STORAGE_UPDATED_AT_KEY]
             ? JSON.parse(storage[STORAGE_UPDATED_AT_KEY]).updatedAt
             : new Date().toISOString(),
@@ -87,6 +94,7 @@ export async function POST(request) {
 
     const value = await writeSharedValue(payload.key, payload.value, {
       replace: payload.replace !== false,
+      allowEmptyBoq: payload.allowEmptyBoq === true,
     })
     return withCors(
       Response.json({

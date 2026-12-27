@@ -23,9 +23,6 @@ export default function PpeRegistersView({ projectId, projectName }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Open Site Staff attendance, Induction, Labor, or the Plant schedule.
-        </p>
       </header>
 
       <div className="app-choice-grid">

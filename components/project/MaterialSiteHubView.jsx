@@ -28,11 +28,6 @@ export default function MaterialSiteHubView({ projectId, projectName }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Daily files are created automatically. Material used comes from the quantities on the
-          valuations entries. Material left is material on site minus material used, and the leftover
-          rolls to the next day.
-        </p>
       </header>
 
       <div className="app-choice-grid">
@@ -40,28 +35,28 @@ export default function MaterialSiteHubView({ projectId, projectName }) {
           href={getMaterialSiteProjectHref(projectId)}
           icon="hard-hat"
           title="Project to date"
-          description="Storeroom quantities, material used, and material left for the whole project. Similar descriptions are one line."
+          description="Whole project"
           prefetch={false}
         />
         <ChoiceCard
           href={`${getMaterialSiteHref(projectId)}/monthly`}
           icon="calendar-days"
           title="Monthly material on site"
-          description="Each month's material on site, material used, and material left from the daily files."
+          description="Monthly files"
           prefetch={false}
         />
         <ChoiceCard
           href={`${getMaterialSiteHref(projectId)}/weekly`}
           icon="calendar-range"
           title="Weekly material on site"
-          description="Each week's material on site, material used, and material left from the daily files."
+          description="Weekly files"
           prefetch={false}
         />
         <ChoiceCard
           href={getMaterialSiteDailyHref(projectId)}
           icon="clock"
           title="Daily material on site"
-          description="Automatic daily files. Yesterday’s left rolls forward; enter used to see what is left."
+          description="Daily files"
           prefetch={false}
         />
       </div>

@@ -11,21 +11,21 @@ const SAFETY_HEALTH_OPTIONS = [
   {
     key: "ppe-registers",
     label: "Registers",
-    description: "Site staff, induction, labor, and plant schedule files",
+    description: "Staff and plant files",
     icon: "list",
     href: getPpeRegistersHref,
   },
   {
     key: "ppe",
     label: "Personal protective equipment",
-    description: "PPE received and PPE issued daily files and project-to-date costs",
+    description: "Received and issued",
     icon: "hard-hat",
     href: getPersonalProtectiveEquipmentHref,
   },
   {
     key: "safety-reports",
     label: "Safety reports",
-    description: "SHEQ site inspection and incident reports",
+    description: "Inspection and incidents",
     icon: "shield",
     href: getSafetyReportsHref,
   },
@@ -44,10 +44,6 @@ export default function SafetyHealthView({ projectId, projectName }) {
         >
           {projectName}
         </h1>
-        <p className="max-w-2xl text-zinc-500">
-          Safety and health tools for this project — registers, personal protective equipment,
-          and safety reports.
-        </p>
       </header>
 
       <div className="app-choice-grid">

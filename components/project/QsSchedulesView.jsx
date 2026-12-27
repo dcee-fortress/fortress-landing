@@ -34,9 +34,6 @@ export default function QsSchedulesView({ projectId, projectName }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Open the material schedule or the fuel schedule.
-        </p>
       </header>
 
       <div className="app-choice-grid">

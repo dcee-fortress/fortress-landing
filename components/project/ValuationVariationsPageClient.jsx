@@ -2,7 +2,6 @@
 
 import { notFound } from "next/navigation"
 import PageLoadingShell from "@/components/project/PageLoadingShell"
-import RestrictedAreaGate from "@/components/project/RestrictedAreaGate"
 import ValuationVariationsView from "@/components/project/ValuationVariationsView"
 import { useProjectData } from "@/components/project/ProjectDataProvider"
 import { useProjects } from "@/components/project/ProjectsProvider"
@@ -42,25 +41,21 @@ export default function ValuationVariationsPageClient({
   if (isReady && syncReady && !project) notFound()
   if (isReady && syncReady && project && !slot) notFound()
 
+  if (!isReady || !project || !slot) return <PageLoadingShell />
+
   return (
-    <RestrictedAreaGate title="Variations">
-      {!isReady || !project || !slot ? (
-        <PageLoadingShell />
-      ) : (
-        <div className="app-page-frame text-zinc-900">
-          <div className="mx-auto max-w-6xl">
-            <ValuationVariationsView
-              projectId={projectId}
-              projectName={projectName || project.name}
-              dayId={dayId}
-              dayLabel={dayLabel}
-              slotId={slotId}
-              slotLabel={`${slot.startTime} – ${slot.endTime}`}
-              scheduleType={scheduleType}
-            />
-          </div>
-        </div>
-      )}
-    </RestrictedAreaGate>
+    <div className="app-page-frame text-zinc-900">
+      <div className="mx-auto max-w-6xl">
+        <ValuationVariationsView
+          projectId={projectId}
+          projectName={projectName || project.name}
+          dayId={dayId}
+          dayLabel={dayLabel}
+          slotId={slotId}
+          slotLabel={`${slot.startTime} – ${slot.endTime}`}
+          scheduleType={scheduleType}
+        />
+      </div>
+    </div>
   )
 }

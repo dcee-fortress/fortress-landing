@@ -15,7 +15,7 @@ export async function POST(request) {
   } catch (error) {
     const message = error?.message || "Could not start PDF upload"
 
-    // Never 502 when Google is down / key missing — client falls back to inline pages / Tesseract.
+    // Never 502 when Google is down / key missing — client can retry with inline pages.
     if (
       error?.fallback ||
       error?.code === "GOOGLE_UNREACHABLE" ||

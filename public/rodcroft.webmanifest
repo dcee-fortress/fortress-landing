@@ -1,0 +1,18 @@
+{
+  "id": "/project/p-1789313935790",
+  "name": "Rodcroft",
+  "short_name": "Rodcroft",
+  "description": "Rodcroft quantity survey, valuations, rate build-up, and site tools — works offline after install.",
+  "start_url": "/project/p-1789313935790",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f4f4f5",
+  "theme_color": "#18181b",
+  "categories": ["business", "productivity"],
+  "icons": [
+    { "src": "/icons/rodcroft-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/rodcroft-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/rodcroft-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -1,6 +1,6 @@
 import { defaultCache } from "@serwist/next/worker"
 import { Serwist, CacheFirst, ExpirationPlugin, NetworkOnly } from "serwist"
-import { appHomeForHost, isFortressCeoHost, isRodcroftHost, RODCROFT_PROJECT_PATH } from "../lib/hostApps.js"
+import { appHomeForHost, isFortressCeoHost, isRodcroftHost, isRodcroftProjectPath, isRodcroftShellHost, RODCROFT_PROJECT_PATH } from "../lib/hostApps.js"
 
 const PAGE_CACHE = "rodcroft-pages-v26"
 const STATIC_CACHE = "rodcroft-static-v26"
@@ -15,13 +15,12 @@ function hostName(hostname) {
 
 /** Localhost opens the Rodcroft shell. Fortress CEO hosts must not. */
 function isRodcroftShell(hostname) {
-  const host = hostName(hostname)
-  return (
-    isRodcroftHost(host) ||
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "rodcroft.localhost"
-  )
+  return isRodcroftShellHost(hostName(hostname))
+}
+
+function isRodcroftDocument(hostname, pathname) {
+  if (isFortressCeoHost(hostname)) return false
+  return isRodcroftShell(hostname) || isRodcroftProjectPath(pathname)
 }
 
 function homePath() {
@@ -188,7 +187,7 @@ async function matchCachedPage(pathnameWithSearch) {
 /** Last-resort shell when offline and the exact route was never cached. */
 async function matchOfflineShellFallback(pathnameWithSearch) {
   const cache = await caches.open(PAGE_CACHE)
-  if (!isRodcroftShell(self.location.hostname)) {
+  if (!isRodcroftDocument(self.location.hostname, pathnameWithSearch)) {
     const home = "/"
     return (
       (await cache.match(home)) ||
@@ -317,8 +316,9 @@ async function warmStaticAssets(response) {
 }
 
 function offlineShellDocument() {
-  const home = homePath()
-  const brand = isRodcroftShell(self.location.hostname) ? "Rodcroft" : "Fortress"
+  const rodcroft = isRodcroftDocument(self.location.hostname, self.location.pathname)
+  const home = rodcroft ? RODCROFT_PROJECT_PATH : homePath()
+  const brand = rodcroft ? "Rodcroft" : "Fortress"
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${brand}</title></head><body style="margin:0;font-family:system-ui,sans-serif;background:#f4f4f5;color:#18181b;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center;padding:24px"><main><p style="letter-spacing:.08em;text-transform:uppercase;font-size:12px;color:#71717a">${brand}</p><h1 style="font-size:24px;margin:8px 0">Check connection</h1><p style="max-width:28rem;color:#52525b">Saved pages and entries stay on this phone. Check connection to send new work.</p><p><a href="${home}" style="color:#18181b;font-weight:600">Open ${brand}</a></p></main></body></html>`
   return new Response(html, {
     status: 200,
@@ -423,7 +423,7 @@ async function offlineDocument(pathKey) {
 
 async function savedDocument(request) {
   const url = new URL(request.url)
-  if (isRodcroftShell(url.hostname) && (url.pathname === "/" || url.pathname === "")) {
+  if (isRodcroftHost(url.hostname) && (url.pathname === "/" || url.pathname === "")) {
     const home = homePath()
     if (await matchCachedPage(home)) {
       return Response.redirect(new URL(home, url.origin).href, 302)
@@ -435,7 +435,7 @@ async function savedDocument(request) {
 async function handleNavigationRequest({ request, event }) {
   const url = new URL(request.url)
   if (
-    !isRodcroftShell(url.hostname) &&
+    isFortressCeoHost(url.hostname) &&
     (url.pathname === RODCROFT_PROJECT_PATH || url.pathname.startsWith(`${RODCROFT_PROJECT_PATH}/`))
   ) {
     return Response.redirect(new URL("/", url.origin).href, 302)
@@ -617,7 +617,6 @@ const serwist = new Serwist({
         url.pathname.startsWith("/_next/static/") ||
         url.pathname.startsWith("/_next/data/") ||
         url.pathname.startsWith("/icons/") ||
-        url.pathname.startsWith("/tesseract/") ||
         url.pathname.startsWith("/pdfjs/") ||
         url.pathname === "/favicon.svg" ||
         (request.destination === "script" && url.pathname.startsWith("/_next/")),
@@ -625,8 +624,8 @@ const serwist = new Serwist({
         cacheName: STATIC_CACHE,
         plugins: [
           new ExpirationPlugin({
-            maxEntries: 2000,
-            maxAgeSeconds: 30 * 24 * 60 * 60,
+            maxEntries: 4000,
+            maxAgeSeconds: 366 * 24 * 60 * 60,
           }),
         ],
       }),

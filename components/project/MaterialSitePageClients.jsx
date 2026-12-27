@@ -9,15 +9,8 @@ import MaterialSiteEntryView from "@/components/project/MaterialSiteEntryView"
 import MaterialSiteHubView from "@/components/project/MaterialSiteHubView"
 import MaterialSiteRollupView from "@/components/project/MaterialSiteRollupView"
 import PageLoadingShell from "@/components/project/PageLoadingShell"
-import RestrictedAreaGate from "@/components/project/RestrictedAreaGate"
 import { useProjects } from "@/components/project/ProjectsProvider"
 import { useHydratedProjectRoute } from "@/hooks/useHydratedProjectRoute"
-import {
-  FINANCE_ENTRY_REMEMBER_KEY,
-  isFinanceEntryRemembered,
-  unlockFinanceEntry,
-  validateFinanceEntryCredentials,
-} from "@/lib/financeEntryAuth"
 import { getMaterialSiteDailyFile } from "@/lib/materialSiteStock"
 
 function Frame({ children }) {
@@ -81,18 +74,9 @@ export function MaterialSiteEntryPageClient({ projectId, dayId }) {
   if (syncReady && !file) notFound()
 
   return (
-    <RestrictedAreaGate
-      title="Material on site entry"
-      description="Enter the finance username and password to open this entry form. Without saving, you will be asked again next time."
-      validateCredentials={validateFinanceEntryCredentials}
-      unlock={unlockFinanceEntry}
-      isRemembered={isFinanceEntryRemembered}
-      rememberKey={FINANCE_ENTRY_REMEMBER_KEY}
-    >
-      <Frame>
-        <MaterialSiteEntryView projectId={projectId} projectName={project?.name || ""} dayId={dayId} />
-      </Frame>
-    </RestrictedAreaGate>
+    <Frame>
+      <MaterialSiteEntryView projectId={projectId} projectName={project?.name || ""} dayId={dayId} />
+    </Frame>
   )
 }
 

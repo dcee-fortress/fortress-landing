@@ -8,6 +8,8 @@ import ExportPdfButton from "@/components/project/ExportPdfButton"
 import Icon from "@/components/icon/icon"
 import MaterialScheduleFormulaCell from "@/components/project/MaterialScheduleFormulaCell"
 import RateBuildUpLibraryPanel from "@/components/project/RateBuildUpLibraryPanel"
+import BoqHistoryMatchPanel from "@/components/project/BoqHistoryMatchPanel"
+import { shouldShowBoqHistoryMatch } from "@/lib/boqHistoryMatch"
 import { subscribeGroveStore } from "@/lib/groveClientStore"
 import { useEntryUndo } from "@/lib/useEntryUndo"
 import {
@@ -233,6 +235,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const [pendingMode, setPendingMode] = useState(null)
   const columns = useMemo(() => rateBuildUpColumnsForMode(contractMode), [contractMode])
   const [libraryOpen, setLibraryOpen] = useState(false)
+  const [historyMatchOpen, setHistoryMatchOpen] = useState(false)
   const [contextMenu, setContextMenu] = useState(null)
   const [tableEpoch, setTableEpoch] = useState(0)
   const [savedMessage, setSavedMessage] = useState("")
@@ -242,15 +245,24 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const [activeRowId, setActiveRowId] = useState("")
   const [visibleRowCount, setVisibleRowCount] = useState(24)
   const tableScrollRef = useRef(null)
-  const { canUndo, trackBeforeChange, endEditSession, undo, clear: clearUndo } = useEntryUndo({
-    shallow: true,
-  })
+  const { canUndo, canRedo, trackBeforeChange, endEditSession, undo, redo, clear: clearUndo } = useEntryUndo()
   const exitHref = getRateAnalysisHubHref(projectId)
   const persistTimerRef = useRef(0)
   const syncBoqTimerRef = useRef(0)
   const descriptionRenameRef = useRef({ timer: 0, meta: null })
   const ignoreBoqEchoRef = useRef(false)
+  const boqEchoTokenRef = useRef(0)
   const rowsRef = useRef(rows)
+  const captureUndoState = useCallback(
+    () => ({
+      rows: rowsRef.current,
+      boqs: getProjectBoqs(projectId).map((boq) => ({
+        id: boq.id,
+        items: Array.isArray(boq.items) ? boq.items : [],
+      })),
+    }),
+    [projectId]
+  )
   const pendingEditRef = useRef(false)
   const editGenerationRef = useRef(0)
   const rowsEpochRef = useRef(0)
@@ -265,11 +277,6 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
 
   const flushPersist = useCallback((next, { syncBoq = false, remember = true } = {}) => {
     saveActualCostAnalysisRows(projectId, next, { remember, syncBoq })
-    if (syncBoq) return
-    window.clearTimeout(syncBoqTimerRef.current)
-    syncBoqTimerRef.current = window.setTimeout(() => {
-      syncBoqRatesFromBuildUp(projectId)
-    }, 900)
   }, [projectId])
 
   const persistRows = useCallback((next, { immediate = false } = {}) => {
@@ -282,16 +289,14 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       pendingEditRef.current = false
       return
     }
-    // Let the typed letter paint before the full table is written to storage.
+    // Let the typed letter paint before the sheet is written. Memory and BOQ
+    // rates wait until Save or close, so a pause in typing does not freeze the grid.
     const generation = editGenerationRef.current
     persistTimerRef.current = window.setTimeout(() => {
-      flushPersist(rowsRef.current, { syncBoq: false, remember: true })
+      flushPersist(rowsRef.current, { syncBoq: false, remember: false })
       if (editGenerationRef.current === generation) pendingEditRef.current = false
-    }, 200)
-    syncBoqTimerRef.current = window.setTimeout(() => {
-      syncBoqRatesFromBuildUp(projectId)
-    }, 800)
-  }, [flushPersist, projectId])
+    }, 400)
+  }, [flushPersist])
 
   const flushDescriptionRename = useCallback((immediate = false) => {
     const pending = descriptionRenameRef.current
@@ -311,6 +316,16 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
         oldDescription: meta.from,
         description: to,
       })
+      renameActivityDescriptionEverywhere(projectId, {
+        oldDescription: meta.from || to,
+        newDescription: to,
+        boqId: meta.boqId,
+        boqItemId: meta.boqItemId,
+        billNo: meta.billNo,
+        skipRateBuildUp: true,
+        skipBoq: true,
+        quiet: true,
+      })
     } finally {
       ignoreBoqEchoRef.current = false
     }
@@ -321,6 +336,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
         newDescription: to,
         boqId: meta.boqId,
         boqItemId: meta.boqItemId,
+        billNo: meta.billNo,
         skipRateBuildUp: true,
         skipBoq: true,
         quiet: true,
@@ -457,6 +473,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     }
 
     load({ fromBoq: false })
+    setHistoryMatchOpen(shouldShowBoqHistoryMatch(projectId))
     return subscribeGroveStore((key) => {
       if (key !== BOQ_STORAGE_KEY || ignoreBoqEchoRef.current) return
       const active = document.activeElement
@@ -492,7 +509,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
         const payload = await readClipboardPayload()
         if (!payload) return
         event.preventDefault()
-        trackBeforeChange(rowsRef.current)
+        trackBeforeChange(captureUndoState())
         endEditSession()
         const next = pasteOntoRowGroup(rowsRef.current, contextMenu.rowIndex, payload)
         rowsRef.current = next
@@ -503,7 +520,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [contextMenu, trackBeforeChange, endEditSession, persistRows])
+  }, [contextMenu, trackBeforeChange, endEditSession, persistRows, captureUndoState])
 
   const searchableActivities = useMemo(
     () =>
@@ -521,8 +538,10 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   )
 
   useEffect(() => {
+    // Only collapse the sheet when the template opens. Typing changes rows on
+    // every letter, and resetting the visible count unmounts the cell being edited.
     setVisibleRowCount(24)
-  }, [rows])
+  }, [projectId])
 
   useEffect(() => {
     if (visibleRowCount >= rows.length) return
@@ -586,20 +605,21 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
                 `${item.id}:${item.fuelAllocated}:${item.fuelAllocatedFormula}:${item.fuelPrice}:${item.fuelPriceFormula}:${item.plantHire}:${item.plantHireFormula}:${item.laborCost}:${item.laborCostFormula}:${item.materialQty}:${item.materialQtyFormula}:${item.unitPrice}:${item.unitPriceFormula}:${item.production}:${item.productionFormula}:${item.overheads}:${item.overheadsFormula}:${item.profit}:${item.profitFormula}:${item.allowablePercentage}:${item.allowablePercentageFormula}`
             )
             .join("|"),
+          contractMode,
         ].join("||")
         const cached = cache.get(row.id)
         if (cached?.signature === signature) return cached.resolved
-        const resolved = resolveGrandTotalRow(row, group)
+        const resolved = resolveGrandTotalRow(row, group, contractMode)
         cache.set(row.id, { signature, resolved })
         return resolved
       }
       const cached = cache.get(row.id)
-      if (cached?.row === row) return cached.resolved
-      const resolved = resolveActualCostAnalysisRow(row)
-      cache.set(row.id, { row, resolved })
+      if (cached?.row === row && cached?.mode === contractMode) return cached.resolved
+      const resolved = resolveActualCostAnalysisRow(row, contractMode)
+      cache.set(row.id, { row, mode: contractMode, resolved })
       return resolved
     })
-  }, [rows])
+  }, [rows, contractMode])
 
   const templateCaptureRef = useRef(null)
 
@@ -613,9 +633,9 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     // Resolve answers the same way the live grid does, then capture the live template WYSIWYG.
     const resolvedSource = source.map((row) => {
       if (isGrandTotalRow(row)) {
-        return { ...row, ...resolveGrandTotalRow(row, groupCostRows(source, row.parentId)) }
+        return { ...row, ...resolveGrandTotalRow(row, groupCostRows(source, row.parentId), contractMode) }
       }
-      return { ...row, ...resolveActualCostAnalysisRow(row) }
+      return { ...row, ...resolveActualCostAnalysisRow(row, contractMode) }
     })
     const filledRowIds = getFilledRateBuildUpRowIds(resolvedSource)
     if (!filledRowIds.size || !filterFilledRateBuildUpRows(resolvedSource).length) {
@@ -674,7 +694,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       if (String(row?.activityDescription ?? "") === nextText) return
       pendingEditRef.current = true
       editGenerationRef.current += 1
-      trackBeforeChange(rowsRef.current, `${targetIndex}:${field}`)
+      trackBeforeChange(captureUndoState(), `${targetIndex}:${field}`)
       // Rename the BOQ and valuations after the letter is on screen, not on every key.
       scheduleDescriptionRename(row, nextText)
       const parentId = row?.id
@@ -711,7 +731,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
 
     pendingEditRef.current = true
     editGenerationRef.current += 1
-    trackBeforeChange(rowsRef.current, `${targetIndex}:${field}`)
+    trackBeforeChange(captureUndoState(), `${targetIndex}:${field}`)
     const next = rowsRef.current.map((item, itemIndex) =>
       itemIndex === targetIndex
         ? { ...item, [field]: entry.value, [`${field}Formula`]: entry.formula ?? "" }
@@ -726,7 +746,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   }
 
   const addActivityRow = () => {
-    trackBeforeChange(rowsRef.current)
+    trackBeforeChange(captureUndoState())
     endEditSession()
     const stamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
     const boqItemId = `boq-user-${stamp}`
@@ -768,7 +788,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     const parent = isPlantSubRow(anchor) ? findParentRow(current, anchor) : anchor
     if (!parent || isPlantSubRow(parent) || isGrandTotalRow(parent)) return
 
-    trackBeforeChange(current)
+    trackBeforeChange(captureUndoState())
     endEditSession()
     const plant = createPlantSubRow(parent)
     const parentIndex = current.findIndex((row) => row.id === parent.id)
@@ -817,7 +837,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     const current = rowsRef.current
     const target = current[rowIndex]
     if (!target || !isPlantSubRow(target)) return
-    trackBeforeChange(current)
+    trackBeforeChange(captureUndoState())
     endEditSession()
     const parentId = target.parentId
     let next = current.filter((_, index) => index !== rowIndex)
@@ -848,8 +868,8 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
 
     rowsRef.current = next
     setRows(next)
-    setTableEpoch((value) => value + 1)
-    persistRows(next)
+    window.clearTimeout(persistTimerRef.current)
+    flushPersist(next, { syncBoq: false, remember: false })
   }
 
   const deleteRow = (rowIndex) => {
@@ -869,7 +889,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     )
     if (!confirmed) return
 
-    trackBeforeChange(rowsRef.current)
+    trackBeforeChange(captureUndoState())
     endEditSession()
     // Remember this project's build-up before wipe so re-adding the same BOQ restores it.
     const removedGroup = rowsRef.current.filter(
@@ -881,8 +901,8 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     )
     rowsRef.current = next
     setRows(next)
-    setTableEpoch((value) => value + 1)
-    persistRows(next)
+    window.clearTimeout(persistTimerRef.current)
+    flushPersist(next, { syncBoq: false, remember: false })
 
     let targetBoq = target.boqId
       ? getProjectBoqs(projectId).find((boq) => boq.id === target.boqId)
@@ -908,13 +928,26 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
             )
       )
       if (items.length !== targetBoq.items.length) {
-        updateProjectBoqItems(projectId, targetBoq.id, items)
+        // This delete already removed the sheet rows. Reloading the whole
+        // build-up from the BOQ write remounts every cell and the template sticks.
+        const echoToken = boqEchoTokenRef.current + 1
+        boqEchoTokenRef.current = echoToken
+        ignoreBoqEchoRef.current = true
+        try {
+          updateProjectBoqItems(projectId, targetBoq.id, items)
+        } finally {
+          // The BOQ write emits again after the save module loads. Keep ignoring
+          // that echo so the sheet is not rebuilt while the deleted row is leaving.
+          window.setTimeout(() => {
+            if (boqEchoTokenRef.current === echoToken) ignoreBoqEchoRef.current = false
+          }, 2500)
+        }
       }
     }
   }
 
   const applyZimBuild = (rowIndex) => {
-    trackBeforeChange(rowsRef.current)
+    trackBeforeChange(captureUndoState())
     endEditSession()
     setRows((current) => {
       const next = current.map((row, index) => {
@@ -928,15 +961,68 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
     setTableEpoch((value) => value + 1)
   }
 
-  const handleUndo = useCallback(() => {
-    const previous = undo()
-    if (!previous) return
+  const applyHistorySnapshot = useCallback((snapshot) => {
+    const previousRows = Array.isArray(snapshot) ? snapshot : snapshot?.rows
+    if (!Array.isArray(previousRows)) return
     endEditSession()
-    rowsRef.current = previous
-    setRows(previous)
-    setTableEpoch((value) => value + 1)
-    persistRows(previous, { immediate: true })
-  }, [undo, endEditSession, persistRows])
+    window.clearTimeout(persistTimerRef.current)
+    window.clearTimeout(syncBoqTimerRef.current)
+    window.clearTimeout(descriptionRenameRef.current.timer)
+    descriptionRenameRef.current.timer = 0
+    descriptionRenameRef.current.meta = null
+    const boqs = Array.isArray(snapshot?.boqs) ? snapshot.boqs : null
+    if (boqs) {
+      const currentBoqs = getProjectBoqs(projectId)
+      const changed = boqs.filter((boq) => {
+        if (!boq?.id) return false
+        const current = currentBoqs.find((item) => item.id === boq.id)
+        return JSON.stringify(current?.items ?? []) !== JSON.stringify(boq.items ?? [])
+      })
+      if (changed.length > 0) {
+        const echoToken = boqEchoTokenRef.current + 1
+        boqEchoTokenRef.current = echoToken
+        ignoreBoqEchoRef.current = true
+        try {
+          for (const boq of changed) {
+            updateProjectBoqItems(projectId, boq.id, Array.isArray(boq.items) ? boq.items : [])
+          }
+        } finally {
+          window.setTimeout(() => {
+            if (boqEchoTokenRef.current === echoToken) ignoreBoqEchoRef.current = false
+          }, 2500)
+        }
+      }
+    }
+    pendingEditRef.current = false
+    rowsRef.current = previousRows
+    setRows(previousRows)
+    // Keep the restored sheet. A full BOQ rate rewrite here remounts the wait and the page sticks.
+    flushPersist(previousRows, { syncBoq: false, remember: true })
+  }, [endEditSession, flushPersist, projectId])
+
+  const commitFocusedCell = () => {
+    const active = document.activeElement
+    if (
+      active instanceof HTMLElement &&
+      (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)
+    ) {
+      active.blur()
+    }
+  }
+
+  const handleUndo = useCallback(() => {
+    commitFocusedCell()
+    const previous = undo(captureUndoState())
+    if (!previous) return
+    applyHistorySnapshot(previous)
+  }, [undo, captureUndoState, applyHistorySnapshot])
+
+  const handleRedo = useCallback(() => {
+    commitFocusedCell()
+    const next = redo(captureUndoState())
+    if (!next) return
+    applyHistorySnapshot(next)
+  }, [redo, captureUndoState, applyHistorySnapshot])
 
   const copyRowGroup = async (rowIndex) => {
     const payload = captureRateBuildUpGroup(rowsRef.current, rowIndex)
@@ -952,7 +1038,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       setContextMenu(null)
       return
     }
-    trackBeforeChange(rowsRef.current)
+    trackBeforeChange(captureUndoState())
     endEditSession()
     const next = pasteOntoRowGroup(rowsRef.current, rowIndex, payload)
     rowsRef.current = next
@@ -1064,7 +1150,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
           onBlur={(event) => syncBillNumber(rowIndex, event.target.value)}
           placeholder="Bill no."
           aria-label="Bill number"
-          className="box-border block w-full min-h-[2.75rem] resize-none overflow-hidden whitespace-pre-wrap break-words rounded border border-zinc-200 bg-white px-2 py-1.5 text-sm font-medium leading-snug text-zinc-900 outline-none [overflow-wrap:anywhere] ring-emerald-600/20 focus:border-emerald-400 focus:ring-2"
+          className="box-border block w-full min-h-[2.75rem] resize-none overflow-hidden whitespace-pre-wrap break-words rounded border border-zinc-200 bg-white px-2 py-1.5 text-base font-medium leading-snug text-zinc-900 outline-none [overflow-wrap:anywhere] ring-emerald-600/20 focus:border-emerald-400 focus:ring-2 sm:text-sm"
         />
       )
     }
@@ -1186,7 +1272,7 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-stretch justify-center bg-zinc-950/45 p-2 sm:p-4"
+      className="fixed inset-0 z-[120] flex items-stretch justify-center bg-zinc-950/45 p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Rate build up template"
@@ -1194,20 +1280,20 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
         if (event.target === event.currentTarget && typeof onClose === "function") onClose()
       }}
     >
-      <div className="flex h-full w-full max-w-[96rem] flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-2xl">
-        <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-4 py-3 sm:px-5">
+      <div className="flex h-dvh w-full max-w-[96rem] flex-col overflow-hidden rounded-none border-0 border-zinc-200 bg-white shadow-2xl sm:h-full sm:rounded-xl sm:border">
+        <header className="flex shrink-0 flex-col gap-2 border-b border-zinc-200 bg-zinc-50 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-3 sm:px-5 sm:py-3">
           <div className="min-w-0 space-y-1">
             <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">Rate build up template</p>
-            <h1 className="text-xl font-semibold tracking-tight text-zinc-900 sm:text-2xl">
+            <h1 className="text-lg font-semibold tracking-tight text-zinc-900 sm:text-2xl">
               {projectName}
             </h1>
-            <p className="max-w-3xl text-sm text-zinc-500">
+            <p className="hidden max-w-3xl text-sm text-zinc-500 sm:block">
               Edit descriptions and costs here. Description changes update the BOQ and every
               valuations page using that activity. Export to Excel writes each cell formula.
               Export PDF includes Share to WhatsApp.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full items-center gap-2 overflow-x-auto pb-1 [&>*]:shrink-0 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
             <button
               type="button"
               onClick={() => setPendingMode(contractMode === "sub" ? "main" : "sub")}
@@ -1244,7 +1330,12 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
                   <Icon name="clipboard-list" size={15} />
                   Copy / paste
                 </button>
-                <EntryUndoButton canUndo={canUndo} onUndo={handleUndo} />
+                <EntryUndoButton
+                  canUndo={canUndo}
+                  onUndo={handleUndo}
+                  canRedo={canRedo}
+                  onRedo={handleRedo}
+                />
                 <button
                   type="button"
                   onClick={() => void exportToExcel()}
@@ -1295,8 +1386,24 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
           ) : null}
         </header>
 
-        {rows.length > 0 ? (
-          <div className="shrink-0 border-b border-zinc-200 bg-white px-4 py-3 sm:px-5">
+        {historyMatchOpen ? (
+          <BoqHistoryMatchPanel
+            projectId={projectId}
+            onDone={() => {
+              setHistoryMatchOpen(false)
+              const stored = readActualCostAnalysisRows(projectId)
+              const merged = preserveEnteredBuildUpCells(
+                stored,
+                mergeActualCostAnalysisWithBoq(projectId, stored)
+              )
+              rowsRef.current = merged
+              setRows(merged)
+            }}
+          />
+        ) : null}
+
+        {!historyMatchOpen && rows.length > 0 ? (
+          <div className="shrink-0 border-b border-zinc-200 bg-white px-3 py-2 sm:px-5 sm:py-3">
             <ActivityBillSearch
               inputId="rate-build-up-search"
               activities={searchableActivities}
@@ -1307,7 +1414,9 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
 
         <div
           ref={tableScrollRef}
-          className="min-h-0 flex-1 overflow-auto overscroll-contain px-3 py-3 sm:px-5 sm:py-4"
+          className={`rate-build-up-scroll min-h-0 flex-1 overflow-auto overscroll-contain px-2 py-2 touch-pan-x touch-pan-y sm:px-5 sm:py-4 ${
+            historyMatchOpen ? "hidden" : ""
+          }`}
         >
           {rows.length === 0 ? (
             <div className="rounded-xl border border-dashed border-zinc-300 bg-zinc-50 px-6 py-12 text-center">
@@ -1354,12 +1463,12 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
           )}
         </div>
 
-        <p className="shrink-0 border-t border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-600 sm:px-5">
+        <p className="hidden shrink-0 border-t border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-600 sm:block sm:px-5">
           Plant cost = fuel cost + plant hire. Material cost = material qty × unit price. Total cost =
-          labour + plant + material. Actual cost is that total. Bill cost = bill rate × daily production.
+          labour + plant + material.
           {contractMode === "sub"
-            ? " Allowable rate = Allowable % × bill rate. Allowable cost = Allowable % × bill cost. Margin = allowable cost − actual cost."
-            : " Main contractor margin = bill cost − actual cost. Allowable columns stay hidden in this mode."}{" "}
+            ? " Direct cost is that total. Allowable rate = (direct rate × overheads %) + direct rate. Allowable cost = allowable rate × daily production. Bill rate = (allowable rate × profit %) + allowable rate. Bill cost = bill rate × daily production."
+            : " Actual cost is that total. Bill cost = bill rate × daily production. Main contractor margin = bill cost − actual cost. Allowable columns stay hidden in this mode."}{" "}
           Use + for plant rows; rates sit on Grand total.
         </p>
       </div>

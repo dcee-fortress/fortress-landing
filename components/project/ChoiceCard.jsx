@@ -14,6 +14,9 @@ export default function ChoiceCard({
   /** Full document navigation — plain <a> so the browser always opens the page. */
   hardNav = false,
 }) {
+  const shortDescription = String(description || "").trim()
+  const showDescription = shortDescription.length > 0 && shortDescription.length <= 42
+
   const content = (
     <>
       <div className={`app-icon-tile ${iconClassName}`}>
@@ -21,8 +24,8 @@ export default function ChoiceCard({
       </div>
       <div className="min-w-0 flex-1 space-y-1">
         <h2 className="text-base font-semibold text-zinc-900 lg:text-lg">{title}</h2>
-        {description ? (
-          <p className="text-sm leading-relaxed text-zinc-500">{description}</p>
+        {showDescription ? (
+          <p className="text-sm leading-relaxed text-zinc-500">{shortDescription}</p>
         ) : null}
       </div>
       {hoverText ? (

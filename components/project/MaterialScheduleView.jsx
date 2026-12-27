@@ -17,6 +17,7 @@ import {
   MATERIAL_SCHEDULE_TYPES,
   getMaterialScheduleColumns,
   usesSimplifiedValuationEntry,
+  copyYesterdayValuationTemplate,
   createMaterialRow,
   deleteValuationEntryRow,
   formatMaterialScheduleDisplayValue,
@@ -31,7 +32,6 @@ import {
   writeMaterialScheduleDraftRows,
   getActivityDescriptionsForSlot,
 } from "@/lib/materialSchedule"
-import { getValuationsVariationsEntryHref } from "@/lib/valuationVariations"
 import {
   commitFormulaInput,
   draftFormulaInput,
@@ -43,6 +43,13 @@ import {
   searchMaterialFormulaSuggestions,
 } from "@/lib/materialFormulaMemory"
 import { listRateBuildUpResourceLines } from "@/lib/dailyProductionCosting"
+import {
+  defaultFuelAllocated,
+  defaultLaborCost,
+  fuelAllocationForPlant,
+  labourRateForPlant,
+  listRateBuildUpPlantNames,
+} from "@/lib/ratePresets"
 import { sortSlots } from "@/lib/dailySlots"
 import { formatMaterialCurrencyAmount, formatMaterialAmount } from "@/lib/plantCostCalculations"
 import {
@@ -163,6 +170,11 @@ function MaterialScheduleEditor({
     return getMaterialScheduleHistoryRows(projectId)
   }, [projectId, version])
 
+  const plantNames = useMemo(() => {
+    void version
+    return listRateBuildUpPlantNames(projectId)
+  }, [projectId, version])
+
   const activitySuggestions = useMemo(() => {
     return [
       ...getAllBoqItemNames(projectId),
@@ -222,11 +234,15 @@ function MaterialScheduleEditor({
     setFormulaBarMenuOpen(false)
     setFormulaBarDismissed(false)
 
-    harvestMaterialFormulasFromRows(
-      projectId,
-      [...getMaterialScheduleHistoryRows(projectId), ...loaded],
-      MATERIAL_SCHEDULE_COLUMNS
-    )
+    const harvest = () => {
+      harvestMaterialFormulasFromRows(projectId, loaded, MATERIAL_SCHEDULE_COLUMNS)
+    }
+    if (typeof window.requestIdleCallback === "function") {
+      const idleId = window.requestIdleCallback(harvest, { timeout: 1500 })
+      return () => window.cancelIdleCallback(idleId)
+    }
+    const timeoutId = window.setTimeout(harvest, 0)
+    return () => window.clearTimeout(timeoutId)
   }, [projectId, dayId, slotId, scheduleType])
 
   useEffect(() => {
@@ -380,8 +396,26 @@ function MaterialScheduleEditor({
         materialDescription: line.materialDescription || "",
         materialUnit: line.materialUnit || "",
         unitPrice: line.unitPrice != null && String(line.unitPrice).trim() !== "" ? String(line.unitPrice) : "",
-        fuelAllocated: "",
-        laborCost: "",
+        fuelAllocated: defaultFuelAllocated(
+          projectId,
+          line.plantName,
+          line.fuelAllocated,
+          line.fuelAllocatedFormula
+        ).value,
+        fuelAllocatedFormula: defaultFuelAllocated(
+          projectId,
+          line.plantName,
+          line.fuelAllocated,
+          line.fuelAllocatedFormula
+        ).formula,
+        laborCost: defaultLaborCost(projectId, line.plantName, line.laborCost, line.laborCostFormula)
+          .value,
+        laborCostFormula: defaultLaborCost(
+          projectId,
+          line.plantName,
+          line.laborCost,
+          line.laborCostFormula
+        ).formula,
         materialQty: "",
         production: "",
         unit: "",
@@ -427,11 +461,32 @@ function MaterialScheduleEditor({
     setRows((current) => {
       const next = current.map((row, index) => {
         if (index !== rowIndex) return row
-        return {
+        const updated = {
           ...row,
           ...(boqLink || null),
           [field]: nextValue,
           [formulaField]: formula,
+        }
+        if (field !== "plantName" || !simplifiedEntry) return updated
+        const previousPlant = String(row.plantName ?? "").trim()
+        const previousFuel = fuelAllocationForPlant(projectId, previousPlant)
+        const previousLabour = labourRateForPlant(projectId, previousPlant)
+        const nextFuel = defaultFuelAllocated(projectId, nextValue, "", "")
+        const nextLabour = defaultLaborCost(projectId, nextValue, "", "")
+        const fuelText = String(row.fuelAllocatedFormula || row.fuelAllocated || "").trim()
+        const labourText = String(row.laborCostFormula || row.laborCost || "").trim()
+        const fuelWasPreset =
+          !fuelText ||
+          fuelText === String(previousFuel.formula || previousFuel.value || "").trim()
+        const labourWasPreset =
+          !labourText ||
+          labourText === String(previousLabour.formula || previousLabour.value || "").trim()
+        return {
+          ...updated,
+          fuelAllocated: fuelWasPreset ? nextFuel.value : row.fuelAllocated,
+          fuelAllocatedFormula: fuelWasPreset ? nextFuel.formula : row.fuelAllocatedFormula,
+          laborCost: labourWasPreset ? nextLabour.value : row.laborCost,
+          laborCostFormula: labourWasPreset ? nextLabour.formula : row.laborCostFormula,
         }
       })
       rowsRef.current = next
@@ -475,6 +530,21 @@ function MaterialScheduleEditor({
     setLiveDraft(null)
   }, [undo, endEditSession])
 
+  const handleCopyYesterday = () => {
+    const copied = copyYesterdayValuationTemplate(projectId, dayId, slotId, scheduleType)
+    if (!copied.length) {
+      setSavedMessage("No valuations from yesterday to copy.")
+      return
+    }
+    trackBeforeChange(rowsRef.current)
+    hasEditedRef.current = false
+    rowsRef.current = copied
+    setRows(copied)
+    setSelectedCell(null)
+    setLiveDraft(null)
+    setSavedMessage("Yesterday’s template is on this page. Save to use it as today’s valuations.")
+  }
+
   const handleSave = async () => {
     try {
       await Promise.all([
@@ -509,7 +579,7 @@ function MaterialScheduleEditor({
   }
 
   const selectedColumnLabel = selectedCell
-    ? MATERIAL_SCHEDULE_COLUMNS.find((column) => column.key === selectedCell.columnKey)?.label ?? ""
+    ? scheduleColumns.find((column) => column.key === selectedCell.columnKey)?.label ?? ""
     : ""
 
   const selectedFieldKey = selectedCell ? getMaterialRawFieldKey(selectedCell.columnKey) : ""
@@ -532,7 +602,7 @@ function MaterialScheduleEditor({
 
   const commitFormulaBar = () => {
     if (!selectedCell || liveDraft === null) return
-    const column = MATERIAL_SCHEDULE_COLUMNS.find((item) => item.key === selectedCell.columnKey)
+    const column = scheduleColumns.find((item) => item.key === selectedCell.columnKey)
     if (!column || column.key === "activityDescription" || column.key === "details") {
       updateRow(selectedCell.rowIndex, getMaterialRawFieldKey(selectedCell.columnKey), liveDraft, "")
       setLiveDraft(null)
@@ -554,7 +624,7 @@ function MaterialScheduleEditor({
   }
 
   const selectedColumn = selectedCell
-    ? MATERIAL_SCHEDULE_COLUMNS.find((column) => column.key === selectedCell.columnKey)
+    ? scheduleColumns.find((column) => column.key === selectedCell.columnKey)
     : null
 
   const selectedRowDescription = selectedCell
@@ -703,7 +773,7 @@ function MaterialScheduleEditor({
                 setFormulaBarDismissed(false)
                 setFormulaBarMenuOpen(text.trim().startsWith("="))
                 setFormulaBarActiveIndex(0)
-                const column = MATERIAL_SCHEDULE_COLUMNS.find(
+                const column = scheduleColumns.find(
                   (item) => item.key === selectedCell.columnKey
                 )
                 if (!column) return
@@ -786,7 +856,7 @@ function MaterialScheduleEditor({
         <div className="overflow-x-auto px-6 py-6">
           <table
             className={`w-full border-collapse text-sm ${
-              simplifiedEntry ? "min-w-[1680px]" : "min-w-[1400px]"
+              simplifiedEntry ? "min-w-[1800px]" : "min-w-[1400px]"
             }`}
           >
             <thead>
@@ -855,11 +925,29 @@ function MaterialScheduleEditor({
                                   : ""
                           }`}
                         >
-                          {column.key === "activityDescription" ? (
+                          {column.key === "billNo" ? (
+                            simplifiedEntry && !row.isGroupTotal && !isFirstActivityRow(rows, rowIndex) ? (
+                              <div className="px-2 py-1.5 text-sm text-zinc-400">—</div>
+                            ) : (
+                              <div
+                                className="px-2 py-1.5 text-sm text-zinc-900"
+                                title="Bill number comes from the BOQ"
+                              >
+                                {String(row.billNo ?? "").trim() || "—"}
+                              </div>
+                            )
+                          ) : column.key === "activityDescription" ? (
                             simplifiedEntry && row.isGroupTotal ? (
                               <div className="px-2 py-1.5 text-sm font-semibold text-zinc-900">Total</div>
                             ) : simplifiedEntry && !isFirstActivityRow(rows, rowIndex) ? (
                               <div className="px-2 py-1.5 text-sm text-zinc-400">—</div>
+                            ) : simplifiedEntry && String(rawValue).trim() ? (
+                              <div
+                                className="min-w-[12rem] max-w-[22rem] whitespace-pre-wrap break-words rounded bg-zinc-50 px-2 py-1.5 text-sm leading-snug text-zinc-900 [overflow-wrap:anywhere]"
+                                title="Bill description comes from the BOQ"
+                              >
+                                {String(rawValue).trim()}
+                              </div>
                             ) : (
                             <ActivityDescriptionInput
                               projectId={projectId}
@@ -905,9 +993,20 @@ function MaterialScheduleEditor({
                               column.key === "production" ||
                               column.key === "actualRate") ? (
                             <div className="px-2 py-1.5 text-right text-sm text-zinc-400">—</div>
+                          ) : simplifiedEntry && column.key === "plantName" ? (
+                            <div className="min-w-[10rem]">
+                              <input
+                                list={`valuation-plants-${projectId}`}
+                                value={rawValue}
+                                onChange={(event) =>
+                                  updateRow(rowIndex, fieldKey, event.target.value, "")
+                                }
+                                placeholder="Plant name"
+                                className="w-full rounded-md border border-zinc-200 bg-white px-2 py-1.5 text-sm text-zinc-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                              />
+                            </div>
                           ) : simplifiedEntry &&
-                            (column.key === "plantName" ||
-                              column.key === "materialDescription" ||
+                            (column.key === "materialDescription" ||
                               column.key === "materialUnit") ? (
                             <div
                               className="min-w-[8rem] max-w-[16rem] whitespace-pre-wrap break-words rounded bg-zinc-50 px-2 py-1.5 text-sm leading-snug text-zinc-800 [overflow-wrap:anywhere]"
@@ -1020,7 +1119,7 @@ function MaterialScheduleEditor({
               <tr className="border-t-2 border-zinc-900 bg-zinc-50 font-semibold">
                 {simplifiedEntry ? (
                   <>
-                    <td colSpan={13} className="px-3 py-4 text-zinc-900">
+                    <td colSpan={14} className="px-3 py-4 text-zinc-900">
                       Grand total
                     </td>
                     <td className="px-3 py-4 text-right tabular-nums text-zinc-900">
@@ -1051,9 +1150,15 @@ function MaterialScheduleEditor({
             </tbody>
           </table>
           <CellHoverCard below card={hoverCard} onClose={closeHoverCard} />
+          <datalist id={`valuation-plants-${projectId}`}>
+            {plantNames.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 bg-zinc-50 px-6 py-4">
+          <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={addRow}
@@ -1062,6 +1167,16 @@ function MaterialScheduleEditor({
             <Icon name="plus" size={16} />
             Add line
           </button>
+          {simplifiedEntry ? (
+            <button
+              type="button"
+              onClick={handleCopyYesterday}
+              className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-800 transition hover:bg-zinc-100"
+            >
+              Copy yesterday
+            </button>
+          ) : null}
+          </div>
 
           <div className="flex flex-wrap items-center gap-3">
             {savedMessage ? (
@@ -1088,17 +1203,6 @@ function MaterialScheduleEditor({
           </div>
         </div>
       </section>
-
-      {simplifiedEntry ? (
-        <div className="flex justify-start">
-          <Link
-            href={getValuationsVariationsEntryHref(projectId, dayId, slotId, scheduleType)}
-            className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 bg-white px-5 py-2.5 text-sm font-medium text-zinc-800 transition hover:bg-zinc-100"
-          >
-            Variations
-          </Link>
-        </div>
-      ) : null}
     </div>
   )
 }

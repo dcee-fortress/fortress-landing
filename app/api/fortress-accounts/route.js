@@ -62,7 +62,8 @@ export async function POST(request) {
       )
     }
     return Response.json({ ok: false, error: "Unknown account action." }, { status: 400 })
-  } catch {
+  } catch (error) {
+    console.error("Fortress accounts request failed:", error?.message || error)
     return Response.json({ ok: false, error: "Check connection." }, { status: 503 })
   }
 }

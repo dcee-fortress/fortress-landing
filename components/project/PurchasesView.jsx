@@ -23,9 +23,6 @@ export default function PurchasesView({ projectId, projectName }) {
         >
           {projectName || "Project"}
         </h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Fuel consumed lives in the fuel schedule under QS Schedules.
-        </p>
       </header>
 
       {PURCHASES_MODULES.length > 0 ? (

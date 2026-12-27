@@ -21,28 +21,28 @@ const PERIODS = [
     id: "daily",
     label: "Daily",
     title: "Daily site reports",
-    description: "One page for each day: today's weather, then valuations, materials, equipment, fuel, and incidents.",
+    description: "Daily reports",
     icon: "clock",
   },
   {
     id: "weekly",
     label: "Weekly",
     title: "Weekly site reports",
-    description: "One page for each week, rolled from that week's daily entries.",
+    description: "Weekly reports",
     icon: "calendar-range",
   },
   {
     id: "monthly",
     label: "Monthly",
     title: "Monthly site reports",
-    description: "One page for each month, rolled from that month's daily entries.",
+    description: "Monthly reports",
     icon: "calendar-days",
   },
   {
     id: "project-to-date",
     label: "Project to date",
     title: "Project to date site report",
-    description: "Cumulative production and rates for the whole project, with bill cost, allowable cost, and margin.",
+    description: "Whole project",
     icon: "hard-hat",
   },
 ]
@@ -72,9 +72,6 @@ export function SiteReportsHub({ projectName, projectId }) {
         </Link>
         <p className="text-sm font-medium uppercase tracking-wide text-zinc-500">Site reports</p>
         <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 sm:text-3xl">{projectName}</h1>
-        <p className="max-w-2xl text-sm text-zinc-500 sm:text-base">
-          Open a daily, weekly, or monthly site report. Each report is one page and fills itself from the entries already saved on site.
-        </p>
       </header>
 
       <div className="app-choice-grid">
