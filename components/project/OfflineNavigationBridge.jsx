@@ -1,7 +1,11 @@
 "use client"
 
 import { useEffect } from "react"
-import { readOnline, shouldUseSavedPages } from "@/components/fortress/offline"
+import {
+  needsHardOfflineNavigation,
+  readOnline,
+  setSavedPagesOpenInApp,
+} from "@/components/fortress/offline"
 import { hydrateGroveStoreFromSession } from "@/lib/groveClientStore"
 
 function isAppPath(pathname) {
@@ -15,20 +19,37 @@ function isAppPath(pathname) {
 }
 
 /**
- * Offline-only hard navigation fallback so cached HTML can open.
- * Online / installed PWA: leave Next soft navigation alone so the open UI
- * never blanks while the next page paints (WhatsApp-style).
+ * Keep in-app navigation online and offline so the open UI never blanks.
+ * A full reload is only the fallback when the service worker cannot serve saved screens in-app.
  */
 export default function OfflineNavigationBridge() {
   useEffect(() => {
     hydrateGroveStoreFromSession()
 
+    const workers = navigator.serviceWorker
+    const askWorker = () => {
+      setSavedPagesOpenInApp(false)
+      try {
+        workers?.controller?.postMessage({ type: "rodcroft-capabilities" })
+      } catch {
+        /* keep the reload fallback */
+      }
+    }
+    const onWorkerMessage = (event) => {
+      if (event.data?.type === "rodcroft-capabilities-result") {
+        setSavedPagesOpenInApp(event.data.inAppNavigation)
+      }
+    }
+    workers?.addEventListener("message", onWorkerMessage)
+    workers?.addEventListener("controllerchange", askWorker)
+    window.addEventListener("online", askWorker)
+    askWorker()
+
     const onClick = (event) => {
       if (event.defaultPrevented) return
       if (event.button !== 0) return
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-      // Soft nav keeps the shell interactive. A dead connection opens the saved page.
-      if (!shouldUseSavedPages()) return
+      if (!needsHardOfflineNavigation()) return
 
       const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null
       if (!anchor) return
@@ -54,7 +75,7 @@ export default function OfflineNavigationBridge() {
 
     const hardNavigate = (url) => {
       const raw = typeof url === "string" ? url : url && typeof url.href === "string" ? url.href : ""
-      if (!shouldUseSavedPages() || !raw) return false
+      if (!needsHardOfflineNavigation() || !raw) return false
       let parsed
       try {
         parsed = new URL(raw, window.location.origin)
@@ -80,12 +101,15 @@ export default function OfflineNavigationBridge() {
     }
 
     const onPop = () => {
-      if (!readOnline()) window.location.reload()
+      if (!readOnline() && needsHardOfflineNavigation()) window.location.reload()
     }
 
     document.addEventListener("click", onClick, true)
     window.addEventListener("popstate", onPop)
     return () => {
+      workers?.removeEventListener("message", onWorkerMessage)
+      workers?.removeEventListener("controllerchange", askWorker)
+      window.removeEventListener("online", askWorker)
       document.removeEventListener("click", onClick, true)
       window.removeEventListener("popstate", onPop)
       window.history.pushState = pushState

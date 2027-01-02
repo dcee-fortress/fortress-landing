@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react"
+import { useSyncExternalStore } from "react"
 
-/** True only after this component has hydrated — the first paint matches the server. */
+const subscribe = () => () => {}
+const clientSnapshot = () => true
+const serverSnapshot = () => false
+
+/**
+ * False on the server and while hydrating server HTML, so the first paint matches.
+ * Pages opened by in-app navigation have no server HTML and are ready on their first render.
+ */
 export function useHasHydrated() {
-  const [hasHydrated, setHasHydrated] = useState(false)
-
-  useEffect(() => {
-    setHasHydrated(true)
-  }, [])
-
-  return hasHydrated
+  return useSyncExternalStore(subscribe, clientSnapshot, serverSnapshot)
 }

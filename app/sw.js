@@ -145,7 +145,8 @@ let networkReachable = false
  * Empty until this phone learns a newer interface was published.
  * Saved screens stay on the device while this is empty.
  */
-let livePublishedBuild = ""
+// Cloudflare builds bake their id in, so a restarted worker still replaces older saved screens.
+let livePublishedBuild = typeof self.__RODCROFT_BUILD_ID === "string" ? self.__RODCROFT_BUILD_ID : ""
 
 function storedBuildId(response) {
   try {
@@ -292,27 +293,54 @@ async function warmStaticAssets(response) {
   } catch {
     return
   }
-  const urls = []
-  const pattern = /(?:src|href)="(\/_next\/static\/[^"]+)"/g
-  let match = pattern.exec(html)
-  while (match && urls.length < 250) {
-    urls.push(match[1])
-    match = pattern.exec(html)
+  await saveStaticAssets(html, /(?:src|href)="(\/_next\/static\/[^"]+)"/g)
+}
+
+async function saveStaticAssets(text, pattern) {
+  const urls = new Set()
+  let match = pattern.exec(text)
+  while (match && urls.size < 250) {
+    urls.add(match[1])
+    match = pattern.exec(text)
   }
-  if (!urls.length) return
+  if (!urls.size) return
   const cache = await caches.open(STATIC_CACHE)
-  await Promise.all(
-    urls.map(async (path) => {
-      const absolute = new URL(path, self.location.origin).href
-      if (await cache.match(absolute)) return
-      try {
-        const asset = await fetch(absolute)
-        if (asset.ok) await cache.put(absolute, asset)
-      } catch {
-        /* next online open fills anything still missing */
-      }
+  await Promise.all([...urls].map((path) => saveStaticAsset(cache, path)))
+}
+
+async function saveStaticAsset(cache, path) {
+  const absolute = new URL(path, self.location.origin).href
+  if (await cache.match(absolute)) return
+  try {
+    const asset = await fetch(absolute)
+    if (asset.ok) await cache.put(absolute, asset)
+  } catch {
+    /* next online open fills anything still missing */
+  }
+}
+
+const BUILD_ASSETS = typeof self.__RODCROFT_ASSETS === "string"
+  ? self.__RODCROFT_ASSETS.split(",").filter(Boolean)
+  : []
+let buildAssetsSaved = null
+
+/** Save every script of this build, including the ones pages load later. */
+function saveBuildAssets() {
+  if (!BUILD_ASSETS.length || isDeviceOffline()) return Promise.resolve()
+  buildAssetsSaved ??= (async () => {
+    const cache = await caches.open(STATIC_CACHE)
+    const have = new Set((await cache.keys()).map((key) => new URL(key.url).pathname))
+    const queue = BUILD_ASSETS.filter((path) => !have.has(path))
+    const worker = async () => {
+      while (queue.length) await saveStaticAsset(cache, queue.shift())
+    }
+    await Promise.all(Array.from({ length: 6 }, worker))
+  })()
+    .catch(() => {})
+    .finally(() => {
+      buildAssetsSaved = null
     })
-  )
+  return buildAssetsSaved
 }
 
 function offlineShellDocument() {
@@ -464,6 +492,10 @@ async function handleNavigationRequest({ request, event }) {
     if (response?.ok) {
       networkReachable = true
       store(response)
+      // A screen opened directly still needs its in-app copy for going back offline.
+      if (request.mode === "navigate" && usesFullRsc(url)) {
+        event?.waitUntil?.(ensureFullRsc(url.pathname))
+      }
       return response
     }
   } catch {
@@ -532,7 +564,131 @@ async function openCachedDocumentFromClient(request) {
   )
 }
 
+/**
+ * Cloudflare builds: one complete payload per screen.
+ * Partial payloads (loading shells, or ones that leave out layouts from another
+ * starting page) blank the screen or force a reload when reused.
+ */
+const FULL_RSC_BUILDS = typeof self.__RODCROFT_BUILD_ID === "string"
+const FULL_RSC_HEADER = "x-rodcroft-full-rsc"
+const fullRscInFlight = new Map()
+
+function usesFullRsc(url) {
+  return FULL_RSC_BUILDS && url.pathname.startsWith("/project/")
+}
+
+function fullRscKey(pathname) {
+  return new URL(pathname, self.location.origin).href
+}
+
+async function matchFullRsc(cache, pathname) {
+  const hit = await cache.match(fullRscKey(pathname), { ignoreVary: true })
+  return hit?.headers.get(FULL_RSC_HEADER) === "1" ? hit : null
+}
+
+async function downloadFullRsc(cache, pathname, timeoutMs) {
+  const key = fullRscKey(pathname)
+  const response = await fetchWithTimeout(
+    new Request(`${key}?_rsc`, {
+      credentials: "same-origin",
+      headers: { Accept: "text/x-component", RSC: "1" },
+    }),
+    timeoutMs
+  )
+  const type = response.headers.get("content-type") || ""
+  // Redirects and errors keep the router's normal handling.
+  if (
+    !response.ok ||
+    response.redirected ||
+    !type.startsWith("text/x-component") ||
+    response.headers.has("x-vinext-rsc-redirect")
+  ) {
+    return null
+  }
+  networkReachable = true
+  const stored = await responseSafeToStore(response, pathname, livePublishedBuild)
+  stored.headers.set(FULL_RSC_HEADER, "1")
+  stored.headers.delete("content-encoding")
+  stored.headers.delete("content-length")
+  await cache.put(key, stored.clone()).catch(() => {})
+  return stored
+}
+
+function fetchFullRsc(cache, pathname, timeoutMs) {
+  let pending = fullRscInFlight.get(pathname)
+  if (!pending) {
+    pending = downloadFullRsc(cache, pathname, timeoutMs).finally(() => {
+      fullRscInFlight.delete(pathname)
+    })
+    fullRscInFlight.set(pathname, pending)
+  }
+  return pending.then((response) => response?.clone() ?? null)
+}
+
+async function saveFullRscAssets(response) {
+  try {
+    await saveStaticAssets(await response.text(), /(\/_next\/static\/[\w\-./]+\.(?:js|css))/g)
+  } catch {
+    /* the next online open fills anything still missing */
+  }
+}
+
+async function ensureFullRsc(pathname) {
+  try {
+    const cache = await caches.open(RSC_CACHE)
+    const cached = await matchFullRsc(cache, pathname)
+    if (cached && !needsPublishedRefresh(cached)) return
+    const response = await fetchFullRsc(cache, pathname, NETWORK_TIMEOUT_MS)
+    if (response) await saveFullRscAssets(response)
+  } catch {
+    /* saved HTML still opens the screen */
+  }
+}
+
+async function handleFullRscRequest({ request, event }, url) {
+  const offline = isDeviceOffline()
+  // Full prefetches carry the source page's router state; real navigations do not.
+  const prefetch = isRouterPrefetch(request) || request.headers.has("next-router-state-tree")
+  const cache = await caches.open(RSC_CACHE)
+  const cached = await matchFullRsc(cache, url.pathname)
+  const renderMode = request.headers.get("x-vinext-rsc-render-mode")
+
+  // Loading-shell prefetches only paint an empty screen before the real one.
+  if (renderMode && renderMode !== "navigation") {
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
+  }
+
+  if (cached && (offline || !needsPublishedRefresh(cached))) return cached
+
+  if (!offline) {
+    try {
+      const timeout = prefetch ? 8000 : cached ? 12000 : NETWORK_TIMEOUT_MS
+      const response = await fetchFullRsc(cache, url.pathname, timeout)
+      if (response) {
+        event?.waitUntil?.(
+          Promise.all([saveFullRscAssets(response.clone()), cacheDocumentHtml(request)])
+        )
+        return response
+      }
+      if (!prefetch) return await fetchWithTimeout(request)
+    } catch {
+      if (!prefetch) networkReachable = false
+    }
+  }
+
+  if (cached) return cached
+  if (prefetch) {
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
+  }
+  // The router answers a failed payload with one reload, which opens the saved HTML.
+  return new Response("", { status: 504, headers: { "Cache-Control": "no-store" } })
+}
+
 async function handleRscRequest({ request, event }) {
+  const url = new URL(request.url)
+  if (request.method === "GET" && usesFullRsc(url)) {
+    return handleFullRscRequest({ request, event }, url)
+  }
   const offline = isDeviceOffline()
   const cache = await caches.open(RSC_CACHE)
   const cached = await matchRsc(cache, request)
@@ -622,6 +778,8 @@ const serwist = new Serwist({
         (request.destination === "script" && url.pathname.startsWith("/_next/")),
       handler: new CacheFirst({
         cacheName: STATIC_CACHE,
+        // Hashed files never vary; a Vary: Origin header must not hide a saved copy.
+        matchOptions: { ignoreVary: true },
         plugins: [
           new ExpirationPlugin({
             maxEntries: 4000,
@@ -649,6 +807,14 @@ self.addEventListener("message", (event) => {
   if (type === "rodcroft-interface-published") {
     const id = String(event.data.id || "").trim()
     if (id && id !== "local") livePublishedBuild = id
+    return
+  }
+  if (type === "rodcroft-capabilities") {
+    event.source?.postMessage({
+      type: "rodcroft-capabilities-result",
+      inAppNavigation: FULL_RSC_BUILDS,
+    })
+    event.waitUntil(saveBuildAssets())
     return
   }
   if (type !== "rodcroft-probe") return

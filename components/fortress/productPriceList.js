@@ -4,6 +4,8 @@
  * Stock-length rows keep the sheet's unit price (per 13m or per 6m), not a per-metre rate.
  */
 
+import { averagePrice, hasPrice, parsePrice, priceFromRange } from '../../lib/averagePrice.js'
+
 export const PRODUCT_PRICE_LIST = [
   { priceKey: 'ms2mm', name: '2mm ms', price: 60, kind: 'sheet', thickness: 2 },
   { priceKey: 'ms3mm', name: '3mm ms', price: 70, kind: 'sheet', thickness: 3 },
@@ -59,10 +61,13 @@ export const PRODUCT_PRICE_LIST = [
     unit: 'each',
     test: /40\s*[x×]\s*40/,
   },
-]
+].map((item) => {
+  const record = priceFromRange(item.price, item.price)
+  return { ...item, ...record, price: record.average_price }
+})
 
 export const productPricingDefaults = () =>
-  Object.fromEntries(PRODUCT_PRICE_LIST.map((item) => [item.priceKey, String(item.price)]))
+  Object.fromEntries(PRODUCT_PRICE_LIST.map((item) => [item.priceKey, String(item.average_price)]))
 
 const normalizeMaterialText = (text = '') =>
   String(text)
@@ -99,13 +104,13 @@ export const resolveMaterialRate = (material = '', priceKey = '', pricing = {}) 
   const product = matchProductPrice(material)
   if (product) {
     const saved = pricing?.[product.priceKey]
-    const parsed = Number(saved)
-    const price = saved != null && saved !== '' && Number.isFinite(parsed) ? parsed : product.price
-    return { price, product, priceKey: product.priceKey }
+    const source = parsePrice(hasPrice(saved) ? saved : product)
+    return { price: averagePrice(source), source, product, priceKey: product.priceKey }
   }
-  const parsed = Number(pricing?.[priceKey])
+  const source = parsePrice(pricing?.[priceKey])
   return {
-    price: Number.isFinite(parsed) ? parsed : 0,
+    price: averagePrice(source),
+    source,
     product: null,
     priceKey: priceKey || '',
   }

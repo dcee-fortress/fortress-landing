@@ -174,5 +174,5 @@ export default function RestrictedAreaGate({
     )
   }
 
-  return <div className="app-rise">{children}</div>
+  return <div>{children}</div>
 }

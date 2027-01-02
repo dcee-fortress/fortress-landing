@@ -18,8 +18,9 @@ export default function OfflinePage() {
     hydrateGroveStoreFromSession()
     const here = appHomeForHost(window.location.hostname)
     try {
+      const firstOpen = window.sessionStorage.getItem("rodcroft-session-open") !== "1"
       const last = window.sessionStorage.getItem("rodcroft-last-path")
-      if (isRodcroftHost(window.location.hostname) && last && last.startsWith("/project/")) {
+      if (!firstOpen && isRodcroftHost(window.location.hostname) && last && last.startsWith("/project/")) {
         window.location.replace(last)
         return
       }

@@ -2,6 +2,7 @@
 
 import { useEffect } from "react"
 import { appHomeForHost, isRodcroftHost } from "@/lib/hostApps"
+import { claimErrorRecovery } from "@/lib/errorRecovery"
 
 const homeNow = () =>
   appHomeForHost(typeof window !== "undefined" ? window.location.hostname : "")
@@ -9,6 +10,7 @@ const homeNow = () =>
 export default function GlobalError({ reset }) {
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      if (!claimErrorRecovery()) return
       try {
         const last = window.sessionStorage.getItem("rodcroft-last-path")
         if (isRodcroftHost(window.location.hostname) && last && last.startsWith("/project/")) {
@@ -56,7 +58,7 @@ export default function GlobalError({ reset }) {
             Using the last data on this device. Offline edits stay local until you reconnect.
           </p>
           <a
-            href={HOME}
+            href={homeNow()}
             style={{
               marginTop: "0.5rem",
               borderRadius: "0.5rem",

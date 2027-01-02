@@ -11,6 +11,36 @@ import {
 import { matchProductPrice } from './productPriceList.js'
 import { buildDrawingSignature, lookupDrawingMemory, rememberDrawingMemory } from './drawingMemory.js'
 import { storeDrawingFiles } from './drawingFiles.js'
+import {
+  buildMemberTakeoff,
+  DRAWING_READER_VERSION,
+  formatMemberSuggestions,
+  formatMemberTakeoff,
+  memberLabel,
+  memberTakeoffToExtraction,
+  runFormulaText,
+  steelKgPerMetre,
+  syncMemberTakeoff,
+} from '@/lib/vision/memberTakeoff'
+import { averagePrice } from '@/lib/averagePrice'
+import { calculateSketch, isCurrentSketch, isSketchExtraction } from '@/lib/vision/sketchTakeoff'
+import { sketchViewsFromImage } from './sketchImages.js'
+import { barMarksFromPdfBytes } from '@/lib/vision/pdfBendingText'
+import { isOutdatedRcRead, isRcDetailRead, isRcWholeSheetRead } from '@/lib/vision/rcCropMerge'
+import { calculateRcTakeoff } from '@/lib/vision/rcTakeoff'
+import { steelScheduleExtraction, steelScheduleFromPdfBytes } from '@/lib/vision/pdfSteelSchedule'
+import {
+  mergeGaMembersIntoExtraction,
+  steelGaExtraction,
+  steelGaFromPdfBytes,
+} from '@/lib/vision/steelGaTakeoff'
+
+export const memberTakeoffFromExtraction = (extracted = {}) => {
+  const type = extracted?.drawing_type || extracted?.drawingType || ''
+  if (jobTypeFromDrawingType(type) !== 'structure') return null
+  if (extracted?.rebar?.length || extracted?.storeys?.length) return null
+  return buildMemberTakeoff(extracted)
+}
 
 export const FAB_MASTER_KEY = 'fortress-fab-master-template-v1'
 
@@ -26,7 +56,7 @@ export const jobTypeFromDrawingType = (drawingType = '', hints = {}) => {
   const blob = `${hints.notes || ''} ${hints.name || ''} ${hints.label || ''}`.toLowerCase()
   if (/\bgate\b|burglar|palisade|sliding\s*gate|swing\s*gate/.test(blob)) return 'gate'
   if (
-    /\bd0[12]\b|column\s*layout|fixing\s*detail|bar\s*bending|rebar|\by8\b|\by16\b|c20\s*\/?\s*25|rc\s*column/.test(
+    /\bd0[12]\b|column\s*layout|fixing\s*detail|bar\s*bending|rebar|\by8\b|\by16\b|c20\s*\/?\s*25|rc\s*column|base schedule|column schedule|staircase details/.test(
       blob,
     )
   ) {
@@ -59,7 +89,7 @@ export const inferDrawingTypeFromText = (text = '') => {
   if (/burglar/.test(t)) return 'burglar'
   if (/\bgate\b|palisade|sliding\s*gate|swing\s*gate|driveway\s*gate/.test(t)) return 'gate'
   if (
-    /\bd0[12]\b|column\s*layout|columns?\s*fixing|bar\s*bending\s*schedule|ground\s*floor\s*columns|y8\s*.*y16|c20\s*\/?\s*25/.test(
+    /\bd0[12]\b|column\s*layout|columns?\s*fixing|bar\s*bending\s*schedule|ground\s*floor\s*columns|y8\s*.*y16|c20\s*\/?\s*25|base schedule|column schedule|base,\s*column|staircase details|y\d+.*links/.test(
       t,
     )
   ) {
@@ -180,6 +210,72 @@ const addNumericFields = (a = '', b = '') => {
 }
 
 const flattenExtracted = (extracted = {}) => {
+  if (isSketchExtraction(extracted)) {
+    return calculateSketch(extracted.sketch).members.map((m, index) => {
+      const section = [m.material, m.sectionSize && !m.material.includes(m.sectionSize) ? m.sectionSize : ''].filter(Boolean).join(' ')
+      const meta = matchSectionMeta(m.sectionSize || m.material, m.material)
+      const id = `sketch-${slugId(section)}-${index}`
+      const pieces = m.parts.reduce((n, p) => n + (p.quantity || 0), 0)
+      return {
+        id,
+        role: m.material,
+        mark: '',
+        section,
+        writtenSection: m.sectionSize ? `${m.sectionType} ${m.sectionSize}` : m.sectionType,
+        unit: m.piece ? 'qty' : 'm',
+        kind: m.piece ? (/bolt/i.test(m.sectionType) ? 'bolt' : 'plate') : 'linear',
+        qty: String(pieces || ''),
+        meters: m.piece ? '' : String(m.totalLengthM),
+        kgEach: '',
+        kgPerM: m.unitWeight || 0,
+        memberIndex: index,
+        sketch: true,
+        memberParts: m.parts.map((p, i) => ({
+          id: `${id}-${i}`,
+          label: p.where,
+          count: p.quantity,
+          each: p.lengthEachM,
+          lengthM: m.piece ? p.quantity : p.totalLengthM,
+          formula: m.piece ? String(p.quantity) : p.lengthEachM == null ? String(p.totalLengthM) : `${p.quantity}*${p.lengthEachM}`,
+          note: p.proofLabel,
+        })),
+        status: m.status,
+        basis: '',
+        proof: '',
+        source: m.crop?.name || 'Confirmed by you',
+        priceKey: m.libraryId || meta.priceKey,
+        defaultRate: m.libraryId ? '' : meta.defaultRate,
+        custom: !m.libraryId && Boolean(meta.custom),
+      }
+    })
+  }
+  if (Array.isArray(extracted?.steel_schedule) && extracted.steel_schedule.length) {
+    return extracted.steel_schedule.map((row, index) => ({
+      id: row.id || `steel-${row.mark}-${index}`,
+      role: row.member || row.role || '',
+      mark: row.mark || '',
+      section: row.kind === 'linear' ? row.sectionUsed || row.section || '' : row.section || row.sectionUsed || '',
+      writtenSection: row.section || '',
+      unit: row.kind === 'linear' ? 'm' : 'qty',
+      qty: String(row.qty || ''),
+      meters: String(row.totalLengthM || ''),
+      kgEach: row.kind === 'linear' ? '' : String(row.unitWeight || ''),
+      kgPerM: row.kind === 'linear' ? row.unitWeight : row.unitWeight,
+      priceKey: row.libraryId || '',
+      defaultRate: String(row.average_price || averagePrice({ priceMin: row.priceMin || null, priceMax: row.priceMax || null }) || ''),
+      priceMin: row.priceMin,
+      priceMax: row.priceMax,
+      average_price: row.average_price,
+      priceUnit: row.priceUnit,
+      status: row.status || 'ASSUMED',
+      kind: row.kind || 'linear',
+      basis: row.basis || '',
+      proof: row.proof || '',
+      source: row.source || '',
+      assumption: row.assumption || '',
+      custom: false,
+    }))
+  }
   const rows = []
   const pushGroup = (list, role) => {
     ;(list || []).forEach((item, index) => {
@@ -208,11 +304,41 @@ const flattenExtracted = (extracted = {}) => {
       })
     })
   }
-  pushGroup(extracted.columns, 'Columns')
-  pushGroup(extracted.rafters, 'Rafters')
-  pushGroup(extracted.purlins, 'Purlins')
-  pushGroup(extracted.girts, 'Girts')
-  pushGroup(extracted.braces, 'Braces')
+  const takeoff = memberTakeoffFromExtraction(extracted)
+  if (takeoff) {
+    takeoff.members.forEach((member, index) => {
+      if (!(member.total > 0)) return
+      const section = memberLabel(member)
+      const meta = matchSectionMeta(member.size || member.name, member.name)
+      const id = `member-${slugId(section)}-${index}`
+      rows.push({
+        id,
+        role: member.name,
+        mark: '',
+        section,
+        unit: 'm',
+        qty: String(member.pieces),
+        meters: String(member.total),
+        kgEach: '',
+        kgPerM: member.size ? steelKgPerMetre(member.name, member.size) : 0,
+        memberIndex: index,
+        memberParts: member.runs.map((run, runIndex) => ({
+          id: `${id}-${runIndex}`,
+          label: `${run.where} (${runFormulaText(run)})`,
+          lengthM: run.total,
+        })),
+        priceKey: meta.priceKey,
+        defaultRate: meta.defaultRate,
+        custom: Boolean(meta.custom),
+      })
+    })
+  } else {
+    pushGroup(extracted.columns, 'Columns')
+    pushGroup(extracted.rafters, 'Rafters')
+    pushGroup(extracted.purlins, 'Purlins')
+    pushGroup(extracted.girts, 'Girts')
+    pushGroup(extracted.braces, 'Braces')
+  }
   pushGroup(extracted.plates, 'Plates')
   pushGroup(extracted.bolts, 'Bolts')
   ;(extracted.other || []).forEach((item, index) => {
@@ -255,6 +381,8 @@ export const mergeScheduleWithExtraction = (extracted, previousSchedule = [], { 
         formworkM2: rc.formworkM2,
         floorHeightM: rc.floorHeightM,
         storeys: rc.storeys,
+        bendingSchedule: rc.bendingSchedule || null,
+        missing: rc.missing || [],
       },
     }
   }
@@ -326,16 +454,21 @@ export const formatDrawingScript = ({
   client = '',
   confirmNotes = '',
   rcStoreys = null,
+  bendingSchedule = null,
+  memberTakeoff = null,
+  suggestions = true,
 } = {}) => {
   if (jobType === 'rc_columns' || isRcColumnDrawingType(drawingType)) {
     return formatRcColumnScript({
       name,
       client,
       schedule,
+      bendingSchedule,
       confirmNotes: confirmNotes || notes,
       rcStoreys,
     })
   }
+  if (memberTakeoff?.sketch) return formatMemberTakeoff(syncMemberTakeoff(memberTakeoff, schedule))
   const lines = []
   const type = drawingType || (jobType === 'gate' ? 'gate' : 'steel_structure')
   lines.push(`Drawing type: ${type.replace(/_/g, ' ')}.`)
@@ -351,6 +484,22 @@ export const formatDrawingScript = ({
     if (foundationPads) lines.push(`Foundation pads: ${foundationPads}.`)
   }
   lines.push('')
+  if (jobType !== 'gate' && memberTakeoff?.members?.length) {
+    const takeoff = syncMemberTakeoff(memberTakeoff, schedule)
+    lines.push(formatMemberTakeoff(takeoff, { suggestions: false }))
+    const extras = (schedule || []).filter((row) => row.memberIndex == null)
+    if (extras.length) {
+      lines.push('', 'Other items:')
+      extras.forEach((row) => {
+        const amount = row.meters ? `${row.meters} m` : `qty ${row.qty || '—'}`
+        lines.push(`• ${row.role || 'Item'}: ${row.section || '—'} · ${amount}`)
+      })
+    }
+    if (notes) lines.push('', `Reader notes: ${notes}`)
+    const advice = suggestions ? formatMemberSuggestions(takeoff) : ''
+    if (advice) lines.push('', advice)
+    return lines.join('\n')
+  }
   lines.push('Materials from this drawing:')
   const rows = schedule || []
   if (!rows.length && jobType !== 'gate') {
@@ -396,7 +545,9 @@ export const projectToExtraction = (project = {}) => {
     if (/bolt/.test(r)) return 'bolts'
     return 'other'
   }
+  const takeoff = syncMemberTakeoff(project.memberTakeoff, project.schedule)
   ;(project.schedule || []).forEach((row) => {
+    if (takeoff && row.memberIndex != null) return
     const bucket = roleBucket(row.role)
     const mark = String(row.mark || '').trim()
     const qty = Number(row.qty) || 0
@@ -434,6 +585,18 @@ export const projectToExtraction = (project = {}) => {
     },
     gate: null,
     ...buckets,
+    ...memberTakeoffToExtraction(takeoff),
+    bar_marks: (project.bendingSchedule?.marks || []).map((mark) => ({
+      storey: mark.storey,
+      mark: mark.mark,
+      size: mark.size,
+      role: mark.role,
+      qty: mark.qty,
+      cutting_mm: mark.cuttingMm,
+      unit_weight: mark.unitWeight,
+    })),
+    drawing_explanation: project.bendingSchedule?.explanation || '',
+    reader_version: DRAWING_READER_VERSION,
     notes: project.confirmNotes || project.drawingScript || '',
   }
 }
@@ -842,8 +1005,8 @@ const fortressDeviceId = () => {
   }
 }
 
-const postVisionExtract = async (visionInputs, { corrections = '', signal, bigPdf = false } = {}) => {
-  const waitMs = bigPdf ? 85_000 : 55_000
+const postVisionExtract = async (visionInputs, { corrections = '', signal, bigPdf = false, pdfDataUrl = '', sketch = null } = {}) => {
+  const waitMs = 180_000
   const timer = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(waitMs) : null
   const combined =
     signal && timer && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timer]) : signal || timer
@@ -855,6 +1018,8 @@ const postVisionExtract = async (visionInputs, { corrections = '', signal, bigPd
         visionInputs,
         corrections: String(corrections || '').trim() || undefined,
         bigPdf: Boolean(bigPdf),
+        pdfDataUrl: pdfDataUrl || undefined,
+        sketch: sketch || undefined,
         deviceId: fortressDeviceId(),
       }),
       signal: combined || undefined,
@@ -893,6 +1058,8 @@ const postVisionExtract = async (visionInputs, { corrections = '', signal, bigPd
 }
 
 const VISION_LIST_KEYS = [
+  'labels',
+  'members',
   'columns',
   'rafters',
   'purlins',
@@ -901,6 +1068,7 @@ const VISION_LIST_KEYS = [
   'plates',
   'bolts',
   'other',
+  'bar_marks',
   'rebar',
   'storeys',
   'columns_rc',
@@ -911,7 +1079,7 @@ const VISION_LIST_KEYS = [
 const mergeVisionSchedules = (parts) => {
   const good = parts.filter((part) => part && part.source !== 'warning')
   if (!good.length) return parts.find((part) => part?.source === 'warning') || parts[0]
-  const merged = { ...good[0] }
+  const merged = { ...good[0], reader_version: DRAWING_READER_VERSION }
   for (const key of VISION_LIST_KEYS) merged[key] = []
   const notes = []
   for (const part of good) {
@@ -920,11 +1088,53 @@ const mergeVisionSchedules = (parts) => {
     }
     if (part.notes) notes.push(part.notes)
   }
+  if (good.length > 1 && merged.members.length) {
+    for (const part of good) {
+      if (part.members?.length) continue
+      for (const key of ['columns', 'rafters', 'purlins', 'girts', 'braces']) {
+        for (const item of part[key] || []) {
+          const qty = Number(item.qty) || 1
+          const length = Number(item.length_m) || (Number(item.total_m) || 0) / qty
+          merged.members.push({
+            name: key.charAt(0).toUpperCase() + key.slice(1),
+            size: item.size || null,
+            kind: 'steel',
+            runs: length > 0 ? [{ where: item.mark || key, segments_m: [length], count: qty }] : [],
+          })
+        }
+      }
+    }
+  }
   merged.notes = notes.filter(Boolean).join(' ')
   if (good.length > 1) {
     merged.notes = `${merged.notes} Read ${good.length} drawings as one take-off.`.trim()
   }
   return merged
+}
+
+/** A sketch is read from its image. A scanned PDF sketch uses its first page. */
+const sketchViewsFor = async (dataUrl, file, signal) => {
+  if (/^data:image\//i.test(dataUrl)) return sketchViewsFromImage(dataUrl)
+  const { pdfFirstPagesAsDataUrls } = await import('./pdfPageImages.js')
+  const pdf = file || dataUrlToPdfFile(dataUrl, 'sketch.pdf')
+  const pages = await pdfFirstPagesAsDataUrls(pdf, { maxPages: 1, scale: 2, maxEdge: 2000, quality: 0.9, signal })
+  if (!pages.length || pages.truncated) throw new Error('Upload a sketch as a photo or a one-page PDF.')
+  return sketchViewsFromImage(pages[0])
+}
+
+const canDetectSketch = async (groups, corrections, drawingFiles, signal) => {
+  if (typeof document === 'undefined' || groups.length !== 1 || groups[0].inputs.length !== 1 || groups[0].bigPdf) return false
+  if (String(corrections || '').trim()) return false
+  const src = groups[0].inputs[0].dataUrl || ''
+  if (/^data:image\//i.test(src)) return true
+  if (!/^data:application\/pdf/i.test(src)) return false
+  try {
+    const { pdfPageCount } = await import('./pdfPageImages.js')
+    return (await pdfPageCount(drawingFiles?.[0] || dataUrlToPdfFile(src, 'sketch.pdf'), { signal })) === 1
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error
+    return false
+  }
 }
 
 /** Calls Fortress backend — Gemini API key never leaves the server. Limit: 10 drawings / min. */
@@ -985,6 +1195,32 @@ export const extractSteelScheduleWithGemini = async (
     const tooBig = drawingLimitWarning(file)
     if (tooBig) return visionWarningSchedule(tooBig)
     const bigPdf = file.size >= BIG_PDF_BYTES
+    const { pdfRcTilesAsInputs } = await import('./pdfPageImages.js')
+    const { looksLikeRcDetailDrawing } = await import('@/lib/vision/rcDrawingText')
+    const { pdfViewportTextFromBytes } = await import('@/lib/vision/pdfTileGrid')
+    let tiles = []
+    let rcSheet = false
+    try {
+      const preview = await pdfViewportTextFromBytes(new Uint8Array(await file.arrayBuffer()))
+      rcSheet = looksLikeRcDetailDrawing(preview.items.map((item) => item.text).join(' '))
+      if (rcSheet) tiles = await pdfRcTilesAsInputs(file, { signal })
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error
+      tiles = []
+    }
+    if (rcSheet && tiles.length < 4) {
+      return visionWarningSchedule('Extraction error: this RC drawing could not be split into crops for reading. Upload the PDF again.')
+    }
+    if (rcSheet && tiles.length >= 4) {
+      groups.push({
+        inputs: tiles,
+        bigPdf: true,
+        tiled: true,
+        pdfDataUrl: await blobToDataUrl(file, 'application/pdf'),
+        note: 'Read as 6 overlapping 300 DPI crops.',
+      })
+      continue
+    }
     // Steel drawings are often about 4 MB. Send the whole file up to 8 MB.
     if (file.size > 0 && file.size <= WHOLE_PDF_BYTES) {
       groups.push({
@@ -1030,6 +1266,8 @@ export const extractSteelScheduleWithGemini = async (
         corrections,
         signal,
         bigPdf: group.bigPdf,
+        pdfDataUrl: group.pdfDataUrl,
+        sketch: group.sketch || null,
       }))
     } catch (error) {
       if (error?.name === 'AbortError') throw error
@@ -1067,6 +1305,11 @@ export const extractSteelScheduleWithGemini = async (
       }
       throw err
     }
+    if (payload?.sketchTicket && group.sketch?.mode === 'detect') {
+      const views = await sketchViewsFor(group.inputs[0].dataUrl, drawingFiles?.[0], signal)
+      throwIfAborted(signal)
+      return readGroup({ ...group, inputs: [{ dataUrl: views.full }], sketch: { mode: 'read', ticket: payload.sketchTicket, tiles: views.tiles } })
+    }
     if (!payload?.schedule) {
       return visionWarningSchedule(
         'Fortress did not return a take-off for this drawing. You can mark it as a gate or steel structure and continue. The app is still open.',
@@ -1080,23 +1323,23 @@ export const extractSteelScheduleWithGemini = async (
 
   const schedules = []
   const misses = []
-  for (let index = 0; index < groups.length; index += 1) {
+  const batched = {
+    inputs: groups.flatMap((group) => group.inputs || []),
+    bigPdf: groups.some((group) => group.bigPdf),
+    pdfDataUrl: groups.find((group) => group.pdfDataUrl)?.pdfDataUrl || '',
+    note: groups.map((group) => group.note).filter(Boolean).join(' '),
+    sketch: (await canDetectSketch(groups, corrections, drawingFiles, signal)) ? { mode: 'detect' } : null,
+  }
+  if (batched.inputs.length) {
     throwIfAborted(signal)
-    onProgress?.({ index, total: groups.length })
+    onProgress?.({ index: 0, total: 1 })
     try {
-      const schedule = await readGroup(groups[index])
-      if (schedule?.source === 'warning') {
-        misses.push(schedule.warning)
-        continue
-      }
-      schedules.push(schedule)
+      const schedule = await readGroup(batched)
+      if (schedule?.source === 'warning') misses.push(schedule.warning)
+      else schedules.push(schedule)
     } catch (error) {
       if (error?.name === 'AbortError') throw error
-      if (isGeminiConnectionFailure(error)) {
-        if (!schedules.length) throw error
-        misses.push(GEMINI_CONNECTION_MESSAGE)
-        break
-      }
+      if (isGeminiConnectionFailure(error)) throw error
       throw error
     }
   }
@@ -1313,15 +1556,25 @@ export const isGeminiConnectionFailure = (error, payload = null) => {
 }
 
 const scheduleMemberCount = (schedule) =>
-  ['columns', 'rafters', 'purlins', 'girts', 'braces', 'plates', 'bolts', 'other', 'rebar'].reduce(
+  ['members', 'columns', 'rafters', 'purlins', 'girts', 'braces', 'plates', 'bolts', 'other', 'rebar'].reduce(
     (sum, key) => sum + (Array.isArray(schedule?.[key]) ? schedule[key].length : 0),
     0,
   )
 
 const rememberedSchedule = (memory, signature) => {
   if (!memory?.memory?.extraction) return null
+  const stored = memory.memory.extraction
+  const storedType = jobTypeFromDrawingType(stored.drawing_type || stored.drawingType || '')
+  if (Number(stored.reader_version) !== DRAWING_READER_VERSION) return null
+  // Sketches reuse only an exact copy of the same file from the current pipeline.
+  if (isSketchExtraction(stored) && (memory.hit !== 'exact' || !isCurrentSketch(stored.sketch))) return null
+  if (isOutdatedRcRead(stored)) return null
+  // A confirmed RC template is stored in steel shape and has no rebar quantities.
+  if (stored.source === 'confirmed' && storedType === 'rc_columns' && !stored.bar_marks?.length) return null
   if (memory.hit === 'exact' || memory.hit === 'visual') {
     const sameFile = memory.hit === 'exact'
+    // RC detail reads keep their source and notes, which decide how quantities are calculated.
+    if (isRcDetailRead(stored)) return { ...stored, source: 'rc_tile_read', fromMemory: true }
     return {
       ...memory.memory.extraction,
       source: sameFile ? 'memory_exact' : 'memory_visual',
@@ -1331,19 +1584,85 @@ const rememberedSchedule = (memory, signature) => {
         : 'Fortress memory recognised this sheet from a drawing it has already read. Gemini was not used.',
     }
   }
-  if (memory.hit !== 'elements' || !signature?.text) return null
+  if (memory.hit !== 'elements' || !signature?.text || isSketchExtraction(stored)) return null
   const parsed = parseSteelScheduleFromOcrText(signature.text)
   if (!parsed || parsed.source === 'warning' || scheduleMemberCount(parsed) < 2) return null
-  const lesson = memory.memory.corrections
-    ? ` User correction kept in memory: ${memory.memory.corrections}`
-    : ''
   return {
     ...parsed,
     source: 'memory_elements',
     fromMemory: true,
-    notes: `Fortress memory recognised these elements from drawings it has already learned. Gemini was not used.${lesson}`.trim(),
+    notes: 'Fortress memory recognised these elements from drawings it has already learned. Gemini was not used.',
   }
 }
+
+const applyGaTakeoffIfNeeded = async (schedule, drawingFiles) => {
+  if (schedule && !schedule.steel_schedule?.length && isRcWholeSheetRead(schedule) && schedule.source !== 'rc_tile_read') {
+    schedule.drawing_type = 'rc_columns'
+  }
+  const rcSheet =
+    schedule?.source === 'rc_tile_read' ||
+    schedule?.drawing_type === 'rc_columns' ||
+    schedule?.drawingType === 'rc_columns' ||
+    (schedule?.bar_marks || []).some((row) => /link|y\d+/i.test(`${row.role || ''} ${row.size || ''}`))
+  if (!schedule || schedule.source === 'warning' || schedule.bar_marks?.length || rcSheet) return schedule
+  if (isSketchExtraction(schedule)) return { ...schedule, reader_version: DRAWING_READER_VERSION }
+  const printedSteelSchedule =
+    Array.isArray(schedule?.steel_schedule) &&
+    schedule.steel_schedule.length >= 4 &&
+    /printed steel schedule/i.test(schedule?.notes || '')
+  if (printedSteelSchedule) return schedule
+  const pdfFileForGa = (drawingFiles || []).find((file) => /pdf/i.test(file?.type || '') || /\.pdf$/i.test(file?.name || ''))
+  let ga = { members: [] }
+  if (pdfFileForGa) {
+    try {
+      ga = await steelGaFromPdfBytes(new Uint8Array(await pdfFileForGa.arrayBuffer()))
+    } catch {
+      ga = { members: [] }
+    }
+    if (!(ga.members || []).length || !(ga.columnMarks > 0) || !(ga.figuredHeightsMm || []).length) {
+      try {
+        const dataUrl = await blobToDataUrl(pdfFileForGa, 'application/pdf')
+        const response = await fetch(apiUrl('/api/drawing-bending'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dataUrl }),
+        })
+        const payload = await response.json().catch(() => ({}))
+        if (payload?.ga?.members?.length) ga = payload.ga
+      } catch {
+        ga = ga.members ? ga : { members: [] }
+      }
+    }
+  }
+  if ((ga.members || []).length || (ga.columnMarks || 0) > 0 || (ga.figuredHeightsMm || []).length || !(schedule?.steel_schedule || []).length) {
+    schedule = steelGaExtraction(mergeGaMembersIntoExtraction(schedule, ga))
+  }
+  schedule.reader_version = DRAWING_READER_VERSION
+  return schedule
+}
+
+/** Classify one image. Returns a sketch extraction, or null when the image is not a sketch. */
+export const extractIfSketch = async (dataUrl, { signal } = {}) => {
+  const { payload } = await postVisionExtract([{ dataUrl: await shrinkImageDataUrl(dataUrl) }], { signal, sketch: { mode: 'check' } })
+  if (!payload?.detection) throw new Error('Drawing type could not be checked.')
+  if (!payload.sketchTicket) return null
+  const views = await sketchViewsFromImage(dataUrl)
+  throwIfAborted(signal)
+  const read = await postVisionExtract([{ dataUrl: views.full }], { signal, sketch: { mode: 'read', ticket: payload.sketchTicket, tiles: views.tiles } })
+  if (!isSketchExtraction(read.payload?.schedule)) throw new Error(read.payload?.error || 'This sketch could not be read.')
+  return { ...read.payload.schedule, reader_version: DRAWING_READER_VERSION }
+}
+
+/** A steel image remembered before sketch detection existed is classified once. */
+const needsKindCheck = (stored, dataUrl) =>
+  typeof document !== 'undefined' &&
+  /^data:image\//i.test(String(dataUrl || '')) &&
+  stored &&
+  !stored.kind_checked &&
+  !stored.sketch &&
+  stored.source !== 'confirmed' &&
+  !stored.bar_marks?.length &&
+  jobTypeFromDrawingType(stored.drawing_type || stored.drawingType || '') === 'structure'
 
 export const extractSteelSchedule = async (
   dataUrl,
@@ -1365,13 +1684,129 @@ export const extractSteelSchedule = async (
     } catch (error) {
       if (error?.name === 'AbortError') throw error
     }
+    const memory = await lookupDrawingMemory(signature || { fingerprint })
+    const remembered = rememberedSchedule(memory, signature)
+    if (remembered && !String(corrections || '').trim() && needsKindCheck(memory.memory.extraction, dataUrl)) {
+      try {
+        const sketchRead = await extractIfSketch(dataUrl, { signal })
+        const exact = memory.hit === 'exact'
+        if (exact) {
+          void rememberDrawingMemory({
+            fingerprint: fingerprint || signature?.fingerprint,
+            fileName: signature?.fileName || drawingFiles?.[0]?.name || '',
+            visual: signature?.visual || [],
+            tokens: signature?.tokens || [],
+            extraction: sketchRead || { ...memory.memory.extraction, kind_checked: true },
+            corrections: '',
+          })
+        }
+        if (sketchRead) return sketchRead
+        remembered.kind_checked = true
+      } catch (error) {
+        if (error?.name === 'AbortError') throw error
+        /* Keep the remembered reading when the check cannot run. */
+      }
+    }
+    if (remembered) return applyGaTakeoffIfNeeded(remembered, drawingFiles)
+    if (String(corrections || '').trim()) {
+      return visionWarningSchedule(
+        'This drawing is already read. Edit the template cells. Fortress recalculates locally and does not read the drawing again.',
+      )
+    }
     if (!String(corrections || '').trim()) {
-      const memory = await lookupDrawingMemory(signature || { fingerprint })
-      const remembered = rememberedSchedule(memory, signature)
-      if (remembered) return remembered
+      const pdfFile = (drawingFiles || []).find((file) => /pdf/i.test(file?.type || '') || /\.pdf$/i.test(file?.name || ''))
+      if (pdfFile) {
+        try {
+          let marks = []
+          try {
+            marks = await barMarksFromPdfBytes(new Uint8Array(await pdfFile.arrayBuffer()))
+          } catch (error) {
+            console.warn('Local bending read failed', error)
+            marks = []
+          }
+          if (marks.length < 4) {
+            const dataUrl = await blobToDataUrl(pdfFile, 'application/pdf')
+            const response = await fetch(apiUrl('/api/drawing-bending'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ dataUrl }),
+            })
+            const payload = await response.json().catch(() => ({}))
+            if (Array.isArray(payload?.marks)) marks = payload.marks
+          }
+          if (marks.length >= 4) {
+            const schedule = {
+              drawing_type: 'rc_columns',
+              source: 'schedule_read',
+              bar_marks: marks,
+              reader_version: DRAWING_READER_VERSION,
+              missing: ['storey height', 'link spacing', 'cover'],
+              notes: 'Read from the printed bending schedule.',
+              gemini_calls: 0,
+            }
+            if (fingerprint || signature?.fingerprint) {
+              void rememberDrawingMemory({
+                fingerprint: fingerprint || signature?.fingerprint,
+                fileName: signature?.fileName || pdfFile.name || '',
+                visual: signature?.visual || [],
+                tokens: signature?.tokens || [],
+                extraction: schedule,
+                corrections: '',
+              })
+            }
+            return schedule
+          }
+          let steel = { priced: [] }
+          try {
+            steel = await steelScheduleFromPdfBytes(new Uint8Array(await pdfFile.arrayBuffer()))
+          } catch (error) {
+            console.warn('Local steel schedule read failed', error)
+          }
+          if ((steel.priced || []).length < 4) {
+            const dataUrl = await blobToDataUrl(pdfFile, 'application/pdf')
+            const response = await fetch(apiUrl('/api/drawing-bending'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ dataUrl }),
+            })
+            const payload = await response.json().catch(() => ({}))
+            if (Array.isArray(payload?.steelRows) && payload.steelRows.length) {
+              steel = { rows: payload.steelRows, notes: payload.steelNotes || '', priced: payload.steelRows }
+            }
+          }
+          if ((steel.priced || []).length >= 4) {
+            const schedule = {
+              ...steelScheduleExtraction(steel),
+              reader_version: DRAWING_READER_VERSION,
+            }
+            if (fingerprint || signature?.fingerprint) {
+              void rememberDrawingMemory({
+                fingerprint: fingerprint || signature?.fingerprint,
+                fileName: signature?.fileName || pdfFile.name || '',
+                visual: signature?.visual || [],
+                tokens: signature?.tokens || [],
+                extraction: schedule,
+                corrections: '',
+              })
+            }
+            return schedule
+          }
+        } catch {
+          /* A scan has no text layer, so Gemini reads the sheet. */
+        }
+      }
     }
     try {
-      const schedule = await extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal, onProgress })
+      let schedule = await extractSteelScheduleWithGemini(dataUrl, { corrections, drawingFiles, signal, onProgress })
+      schedule = await applyGaTakeoffIfNeeded(schedule, drawingFiles)
+      if (schedule?.source === 'rc_tile_read') {
+        const [error] = calculateRcTakeoff(schedule).errors
+        if (error) {
+          return visionWarningSchedule(
+            `Extraction error: ${error.message} Proof crop: ${error.crop}. Upload a clearer drawing or a cropped schedule.`,
+          )
+        }
+      }
       if (schedule?.source !== 'warning' && (fingerprint || signature?.fingerprint)) {
         void rememberDrawingMemory({
           fingerprint: fingerprint || signature?.fingerprint,
@@ -1379,7 +1814,7 @@ export const extractSteelSchedule = async (
           visual: signature?.visual || [],
           tokens: signature?.tokens || [],
           extraction: schedule,
-          corrections,
+          corrections: '',
         })
       }
       return schedule

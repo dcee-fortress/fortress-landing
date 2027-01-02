@@ -1,4 +1,10 @@
-import { appendDrawingChunk, finishDrawingFile, startDrawingFile } from "@/lib/vision/drawingFileStore"
+import {
+  appendDrawingChunk,
+  findDrawingFile,
+  finishDrawingFile,
+  readDrawingChunk,
+  startDrawingFile,
+} from "@/lib/vision/drawingFileStore"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -32,6 +38,17 @@ export async function POST(request) {
     if (action === "finish") {
       const result = await finishDrawingFile({ id: body.id })
       return Response.json(result, { headers: { "Cache-Control": "no-store" } })
+    }
+    if (action === "find") {
+      const result = await findDrawingFile({ fingerprint: body.fingerprint, name: body.name })
+      return Response.json(result, { headers: { "Cache-Control": "no-store" } })
+    }
+    if (action === "chunk") {
+      const bytes = await readDrawingChunk({ id: body.id, offset: body.offset })
+      if (!bytes) return new Response(null, { status: 404 })
+      return new Response(bytes, {
+        headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" },
+      })
     }
     return Response.json({ ok: false }, { headers: { "Cache-Control": "no-store" } })
   } catch {

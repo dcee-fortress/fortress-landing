@@ -1,10 +1,15 @@
 "use client"
 
 import Link from "next/link"
-import { getCeoDashboardsHref, getCeoProjectStatusHref } from "@/lib/projectRoutes"
+import {
+  getCeoDashboardsHref,
+  getCeoProjectStatusHref,
+  getCeoWeeklyValuationsHref,
+} from "@/lib/projectRoutes"
 
 const ITEMS = [
   { key: "valuations", label: "Project to date valuations", href: getCeoDashboardsHref },
+  { key: "weekly", label: "Weekly valuations", href: getCeoWeeklyValuationsHref },
   { key: "status", label: "Project to date status", href: getCeoProjectStatusHref },
 ]
 

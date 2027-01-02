@@ -4,7 +4,7 @@ import { useEffect } from "react"
 import AppShell from "@/components/project/AppShell"
 import GroveLanding from "@/components/project/GroveLanding"
 import FortressApp from "@/components/fortress/App"
-import { RODCROFT_CHADCOMBE_PROJECT_ID } from "@/components/fortress/fortressMetadata"
+import { RODCROFT_CHADCOMBE_PROJECT_ID } from "@/lib/projectList"
 import { isFortressCeoHost, isRodcroftHost as hostIsRodcroft } from "@/lib/hostApps"
 
 export default function UnifiedPlatformHome({ initialHost = "", forceFortress = false }) {
@@ -37,6 +37,11 @@ export default function UnifiedPlatformHome({ initialHost = "", forceFortress = 
     const projectPath = `/project/${RODCROFT_CHADCOMBE_PROJECT_ID}`
     if (window.location.pathname === projectPath) return
     window.location.replace(projectPath)
+    try {
+      window.sessionStorage.setItem("rodcroft-session-open", "1")
+    } catch {
+      /* the home page still opens */
+    }
   }, [isRodcroftHost, isLegacyRodcroftDirect])
 
   if (isRodcroftHost || isLegacyRodcroftDirect) {

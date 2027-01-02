@@ -10,6 +10,7 @@ import GoodsReceivedDashboardTable, {
   GOODS_RECEIVED_DASHBOARD_COLUMNS,
 } from "@/components/project/GoodsReceivedDashboardTable"
 import TableExportButtons from "@/components/project/TableExportButtons"
+import ValuationCostCards from "@/components/project/ValuationCostCards"
 import { useProjectData } from "@/components/project/ProjectDataProvider"
 import { useHasHydrated } from "@/hooks/useHasHydrated"
 import {
@@ -252,28 +253,7 @@ export default function QsOverviewDashboardView({
       </header>
       )}
 
-      {period === "project-to-date" && rows.length > 0 ? (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            { label: "Bill cost", key: "billCost" },
-            { label: "Allowable cost", key: "allowableCost" },
-            { label: "Direct cost", key: "directCost" },
-            { label: "Actual cost", key: "actualCost" },
-          ].map((card) => (
-            <article
-              key={card.key}
-              className={`rounded-xl border px-4 py-3 shadow-sm ${
-                card.tone ? marginToneClassFromPercent(totals.marginPercent) : "border-zinc-200 bg-white text-zinc-900"
-              }`}
-            >
-              <p className="text-xs font-medium uppercase tracking-wide">{card.label}</p>
-              <p className="mt-1 text-xl font-semibold tabular-nums">
-                {formatQsOverviewCell(card.key, totals[card.key])}
-              </p>
-            </article>
-          ))}
-        </div>
-      ) : null}
+      {period === "project-to-date" && rows.length > 0 ? <ValuationCostCards totals={totals} /> : null}
 
       <section className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-2">
@@ -348,6 +328,10 @@ export default function QsOverviewDashboardView({
                           {isBillDisplayRow(row) &&
                           !["activityDescription", "billCost", "allowableCost", "directCost", "actualCost"].includes(
                             column.key
+                          ) &&
+                          !(
+                            (column.key === "margin" || column.key === "marginPercent") &&
+                            row.margin != null
                           )
                             ? column.key === "activityDescription"
                               ? row.activityDescription

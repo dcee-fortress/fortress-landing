@@ -9,6 +9,7 @@ import { useProjects } from "@/components/project/ProjectsProvider"
 import { useHydratedProjectRoute } from "@/hooks/useHydratedProjectRoute"
 import { ensureDailyFilesThroughToday } from "@/lib/dailyFileSync"
 import { ensureHourlyDashboardsForDay, getSlotsForDay as readSlotsForDay } from "@/lib/projectData"
+import { getDailyFile } from "@/lib/projects"
 import { isValidMaterialScheduleType } from "@/lib/materialSchedule"
 
 function findScheduleSlot(projectId, dayId, slotId, scheduleType, getSlotsForDay) {
@@ -72,7 +73,7 @@ export default function MaterialSchedulePageClient({
           projectId={projectId}
           projectName={projectName || shownProject.name}
           dayId={dayId}
-          dayLabel={dayLabel}
+          dayLabel={dayLabel && dayLabel !== dayId ? dayLabel : getDailyFile(projectId, dayId)?.label ?? dayId}
           slotId={slotId}
           slotLabel={`${shownSlot.startTime} – ${shownSlot.endTime}`}
           scheduleType={scheduleType}

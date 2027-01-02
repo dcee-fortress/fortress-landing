@@ -1,3 +1,5 @@
+import { formatMoney } from '@/lib/averagePrice'
+
 export default function BoqSummary({
   boq,
   priceRows = [],
@@ -26,7 +28,7 @@ export default function BoqSummary({
     },
     {
       id: 'transport',
-      label: 'Transport',
+      label: 'Profit',
       percentKey: 'transportPercent',
       percent: boq.transportPercent,
       value: boq.transport,
@@ -47,7 +49,7 @@ export default function BoqSummary({
                 <strong>{row.material || row.description}</strong>
                 {row.quantityLabel ? <small>{row.quantityLabel}</small> : null}
               </div>
-              <span className="drawing-boq-value">${Number(row.totalPrice || 0).toFixed(2)}</span>
+              <span className="drawing-boq-value">{formatMoney(row.totalPrice)}</span>
             </li>
           ))
         ) : (
@@ -59,7 +61,7 @@ export default function BoqSummary({
           <div className="drawing-boq-label">
             <strong>Material cost</strong>
           </div>
-          <span className="drawing-boq-value">${Number(boq.materials || 0).toFixed(2)}</span>
+          <span className="drawing-boq-value">{formatMoney(boq.materials)}</span>
         </li>
       </ul>
 
@@ -81,14 +83,14 @@ export default function BoqSummary({
                 <span>%</span>
               </label>
             </div>
-            <span className="drawing-boq-value">${Number(row.value || 0).toFixed(2)}</span>
+            <span className="drawing-boq-value">{formatMoney(row.value)}</span>
           </li>
         ))}
       </ul>
 
       <p className="drawing-boq-total">
         <strong>Total estimated price</strong>
-        <span>${Number(boq.total || 0).toFixed(2)}</span>
+        <span>{formatMoney(boq.total)}</span>
       </p>
       <div className="drawing-boq-actions">
         <button type="button" className="fab-next-btn fab-btn-outline" onClick={() => onPrintPdf?.()}>

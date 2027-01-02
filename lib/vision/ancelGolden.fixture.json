@@ -1,0 +1,554 @@
+{
+ "pass1": [
+  {
+   "view": {
+    "id": "full",
+    "name": "Full image",
+    "rect": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "tile": false
+   },
+   "read": {
+    "sections": [
+     {
+      "label": "Channel iron 38x75",
+      "type": "Channel iron",
+      "size": "38x75",
+      "box": [
+       365,
+       115,
+       455,
+       295
+      ],
+      "confidence": 0.95,
+      "cutOff": false
+     },
+     {
+      "label": "I Beam 70x35",
+      "type": "I Beam",
+      "size": "70x35",
+      "box": [
+       485,
+       170,
+       615,
+       330
+      ],
+      "confidence": 0.9,
+      "cutOff": false
+     }
+    ],
+    "otherLabels": [
+     {
+      "label": "Bracing",
+      "box": [
+       385,
+       530,
+       435,
+       615
+      ]
+     },
+     {
+      "label": "floor hole",
+      "box": [
+       545,
+       845,
+       605,
+       935
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "view": {
+    "id": "t1",
+    "name": "Crop 1 (top left)",
+    "rect": [
+     0,
+     0,
+     0.6,
+     0.6
+    ],
+    "tile": true
+   },
+   "read": {
+    "sections": [
+     {
+      "label": "Channel iron 38x75",
+      "type": "Channel iron",
+      "size": "38x75",
+      "box": [
+       615,
+       195,
+       755,
+       585
+      ],
+      "confidence": 0.9,
+      "cutOff": false
+     },
+     {
+      "label": "70x35",
+      "type": "T Beam",
+      "size": "70x35",
+      "box": [
+       815,
+       280,
+       925,
+       495
+      ],
+      "confidence": 0.8,
+      "cutOff": false
+     },
+     {
+      "label": "T Beam",
+      "type": "T Beam",
+      "size": null,
+      "box": [
+       945,
+       315,
+       995,
+       545
+      ],
+      "confidence": 0.9,
+      "cutOff": false
+     }
+    ],
+    "otherLabels": [],
+    "members": [],
+    "dimensions": []
+   }
+  },
+  {
+   "view": {
+    "id": "t2",
+    "name": "Crop 2 (top right)",
+    "rect": [
+     0.4,
+     0,
+     0.6,
+     0.6
+    ],
+    "tile": true
+   },
+   "read": {
+    "sections": [],
+    "otherLabels": [],
+    "members": [],
+    "dimensions": []
+   }
+  },
+  {
+   "view": {
+    "id": "t3",
+    "name": "Crop 3 (bottom left)",
+    "rect": [
+     0,
+     0.4,
+     0.6,
+     0.6
+    ],
+    "tile": true
+   },
+   "read": {
+    "sections": [
+     {
+      "label": "I Beam",
+      "type": "I Beam",
+      "size": null,
+      "box": [
+       455,
+       480,
+       515,
+       805
+      ]
+     },
+     {
+      "label": "Channel",
+      "type": "Channel",
+      "size": null,
+      "box": [
+       695,
+       540,
+       765,
+       815
+      ]
+     }
+    ],
+    "otherLabels": [],
+    "members": [],
+    "dimensions": []
+   }
+  },
+  {
+   "view": {
+    "id": "t4",
+    "name": "Crop 4 (bottom right)",
+    "rect": [
+     0.4,
+     0.4,
+     0.6,
+     0.6
+    ],
+    "tile": true
+   },
+   "read": {
+    "sections": [
+     {
+      "label": "I Beam 70x35",
+      "type": "I Beam",
+      "size": "70x35",
+      "box": [
+       430,
+       245,
+       605,
+       485
+      ],
+      "confidence": 0.9,
+      "cutOff": false
+     },
+     {
+      "label": "Channel 38x75",
+      "type": "Channel",
+      "size": "38x75",
+      "box": [
+       655,
+       300,
+       835,
+       545
+      ],
+      "confidence": 0.9,
+      "cutOff": false
+     }
+    ],
+    "otherLabels": [],
+    "members": [],
+    "dimensions": []
+   }
+  }
+ ],
+ "pass2": [
+  {
+   "view": {
+    "id": "full",
+    "name": "Full image",
+    "rect": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "tile": false
+   },
+   "read": {
+    "dimensions": [
+     "4900",
+     "2400",
+     "2500",
+     "2m",
+     "4m",
+     "100mm"
+    ],
+    "members": [
+     {
+      "section": "S1",
+      "where": "top frame long sides",
+      "position": "outer_side",
+      "quantity": 2,
+      "length": [
+       "4900"
+      ],
+      "totalLength": null,
+      "basis": "written",
+      "marks": [],
+      "box": [
+       55,
+       300,
+       85,
+       400
+      ],
+      "confidence": 0.9
+     },
+     {
+      "section": "S1",
+      "where": "top frame short sides",
+      "position": "outer_side",
+      "quantity": 2,
+      "length": [
+       "2m"
+      ],
+      "totalLength": null,
+      "basis": "written",
+      "marks": [],
+      "box": [
+       130,
+       100,
+       160,
+       150
+      ],
+      "confidence": 0.9
+     },
+     {
+      "section": "S1",
+      "where": "top frame middle cross member",
+      "position": "inner",
+      "quantity": 1,
+      "length": [
+       "2m"
+      ],
+      "totalLength": null,
+      "basis": "inferred",
+      "marks": [],
+      "box": [
+       130,
+       650,
+       160,
+       700
+      ],
+      "confidence": 0.8
+     },
+     {
+      "section": "S2",
+      "where": "vertical supports",
+      "position": "support",
+      "quantity": 4,
+      "length": [
+       "4m"
+      ],
+      "totalLength": null,
+      "basis": "written",
+      "marks": [],
+      "box": [
+       270,
+       750,
+       300,
+       800
+      ],
+      "confidence": 0.9
+     }
+    ]
+   }
+  },
+  {
+   "view": {
+    "id": "t1",
+    "name": "Crop 1 (top left)",
+    "rect": [
+     0,
+     0,
+     0.6,
+     0.6
+    ],
+    "tile": true
+   },
+   "read": {
+    "sections": [],
+    "otherLabels": [],
+    "members": [
+     {
+      "section": "S1",
+      "where": "top frame",
+      "position": "outer_side",
+      "quantity": 1,
+      "length": [
+       "2400"
+      ],
+      "totalLength": null,
+      "basis": "written",
+      "marks": [],
+      "box": [
+       105,
+       450,
+       145,
+       650
+      ],
+      "confidence": 0.9
+     },
+     {
+      "section": "S1",
+      "where": "side frame",
+      "position": "outer_side",
+      "quantity": 1,
+      "length": [
+       "2m"
+      ],
+      "totalLength": null,
+      "basis": "written",
+      "marks": [],
+      "box": [
+       250,
+       150,
+       450,
+       250
+      ],
+      "confidence": 0.9
+     }
+    ],
+    "dimensions": [
+     "4900",
+     "2400",
+     "2m"
+    ]
+   }
+  },
+  {
+   "view": {
+    "id": "t2",
+    "name": "Crop 2 (top right)",
+    "rect": [
+     0.4,
+     0,
+     0.6,
+     0.6
+    ],
+    "tile": true
+   },
+   "read": {
+    "sections": [],
+    "otherLabels": [],
+    "members": [
+     {
+      "section": "S1",
+      "where": "top frame",
+      "position": "outer_side",
+      "quantity": 1,
+      "length": [
+       "2500"
+      ],
+      "totalLength": null,
+      "basis": "written",
+      "marks": [],
+      "box": [
+       150,
+       200,
+       190,
+       400
+      ],
+      "confidence": 0.9
+     },
+     {
+      "section": "S1",
+      "where": "side frame",
+      "position": "outer_side",
+      "quantity": 1,
+      "length": [
+       "2m"
+      ],
+      "totalLength": null,
+      "basis": "written",
+      "marks": [],
+      "box": [
+       250,
+       450,
+       450,
+       550
+      ],
+      "confidence": 0.9
+     },
+     {
+      "section": "S2",
+      "where": "support",
+      "position": "support",
+      "quantity": 1,
+      "length": [
+       "4m"
+      ],
+      "totalLength": null,
+      "basis": "written",
+      "marks": [],
+      "box": [
+       450,
+       600,
+       520,
+       700
+      ],
+      "confidence": 0.9
+     }
+    ],
+    "dimensions": [
+     "4900",
+     "2500",
+     "2m",
+     "4m"
+    ]
+   }
+  },
+  {
+   "view": {
+    "id": "t3",
+    "name": "Crop 3 (bottom left)",
+    "rect": [
+     0,
+     0.4,
+     0.6,
+     0.6
+    ],
+    "tile": true
+   },
+   "read": {
+    "sections": [],
+    "otherLabels": [],
+    "members": [
+     {
+      "section": "S2",
+      "where": "support",
+      "position": "support",
+      "quantity": 1,
+      "length": [],
+      "totalLength": null,
+      "basis": "none",
+      "marks": [],
+      "box": [
+       450,
+       550,
+       900,
+       600
+      ],
+      "confidence": 0.8
+     }
+    ],
+    "dimensions": []
+   }
+  },
+  {
+   "view": {
+    "id": "t4",
+    "name": "Crop 4 (bottom right)",
+    "rect": [
+     0.4,
+     0.4,
+     0.6,
+     0.6
+    ],
+    "tile": true
+   },
+   "read": {
+    "sections": [],
+    "otherLabels": [],
+    "members": [
+     {
+      "section": "S2",
+      "where": "support",
+      "position": "support",
+      "quantity": 1,
+      "length": [],
+      "totalLength": null,
+      "basis": "none",
+      "marks": [],
+      "box": [
+       100,
+       500,
+       550,
+       550
+      ],
+      "confidence": 0.8
+     }
+    ],
+    "dimensions": []
+   }
+  }
+ ]
+}

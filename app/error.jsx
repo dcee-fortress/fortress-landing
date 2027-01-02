@@ -4,6 +4,7 @@ import { useEffect } from "react"
 import Link from "next/link"
 import { appHomeForHost, isRodcroftHost } from "@/lib/hostApps"
 import { hydrateGroveStoreFromSession } from "@/lib/groveClientStore"
+import { claimErrorRecovery } from "@/lib/errorRecovery"
 
 const homeNow = () =>
   appHomeForHost(typeof window !== "undefined" ? window.location.hostname : "")
@@ -16,6 +17,7 @@ export default function Error({ reset }) {
   useEffect(() => {
     hydrateGroveStoreFromSession()
     const timer = window.setTimeout(() => {
+      if (!claimErrorRecovery()) return
       try {
         const last = window.sessionStorage.getItem("rodcroft-last-path")
         if (isRodcroftHost(window.location.hostname) && last && last.startsWith("/project/")) {

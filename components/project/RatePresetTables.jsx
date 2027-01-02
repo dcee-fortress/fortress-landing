@@ -75,7 +75,7 @@ function PresetTable({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-stretch justify-center bg-zinc-950/45 p-0 sm:p-4"
+      className="fixed inset-0 z-[170] flex items-stretch justify-center bg-zinc-950/45 p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -184,7 +184,7 @@ function PresetTable({
   )
 }
 
-export function PricingFileView({ projectId, projectName, onClose, onOpenFuel, onOpenLabour }) {
+export function PricingFileView({ projectId, projectName, onClose, onOpenFuel }) {
   const [rows, setRows] = useState(() => refreshPricingFileFromRateBuildUp(projectId))
   const rowsRef = useRef(rows)
 
@@ -223,7 +223,7 @@ export function PricingFileView({ projectId, projectName, onClose, onOpenFuel, o
       onAdd={() => persist([...rowsRef.current, emptyPricingRow()])}
       onClose={onClose}
       extraActions={
-        <>
+        onOpenFuel ? (
           <button
             type="button"
             onClick={onOpenFuel}
@@ -231,14 +231,7 @@ export function PricingFileView({ projectId, projectName, onClose, onOpenFuel, o
           >
             Fuel allocation
           </button>
-          <button
-            type="button"
-            onClick={onOpenLabour}
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-100"
-          >
-            Labour rates
-          </button>
-        </>
+        ) : null
       }
     />
   )

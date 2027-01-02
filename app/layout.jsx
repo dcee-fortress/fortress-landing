@@ -1,15 +1,19 @@
 import './globals.css'
 import { headers } from 'next/headers'
-import { isRodcroftHost } from '@/lib/hostApps'
+import { FORTRESS_CEO_HOSTS, RODCROFT_HOSTS, isRodcroftHost } from '@/lib/hostApps'
 import { publishedBuildId } from '@/lib/publishedBuild'
 import HostDocumentTitle from '@/components/fortress/HostDocumentTitle'
 import OfflineAppBootstrap from '@/components/project/OfflineAppBootstrap'
+
+// Browsers only install from a manifest link inside <head>. Streamed metadata can land in <body>.
+const MANIFEST_SCRIPT = `(function(){var h=location.hostname.toLowerCase(),p=location.pathname;var r=${JSON.stringify([...RODCROFT_HOSTS])}.indexOf(h)>=0||(${JSON.stringify([...FORTRESS_CEO_HOSTS])}.indexOf(h)<0&&(p==='/project'||p.indexOf('/project/')===0));var l=document.head.querySelector('link[rel="manifest"]');if(!l){l=document.createElement('link');l.rel='manifest';document.head.appendChild(l);}l.href=r?'/rodcroft.webmanifest':'/manifest.webmanifest';window.addEventListener('beforeinstallprompt',function(e){var q=location.pathname;if(r||q.indexOf('/project/')===0){e.preventDefault();window.__rodcroftInstall=e;}});})()`
 
 export default function RootLayout({ children }) {
 	return (
 		<html lang="en" suppressHydrationWarning>
       <head>
         <meta name="rodcroft-build" content={publishedBuildId()} />
+        <script dangerouslySetInnerHTML={{ __html: MANIFEST_SCRIPT }} />
       </head>
       <body className="min-h-dvh font-sans antialiased" style={{ backgroundColor: "#f4f4f5", color: "#09090b" }} suppressHydrationWarning>
         <HostDocumentTitle />

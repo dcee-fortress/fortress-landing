@@ -73,7 +73,7 @@ export default function RouteOpenLoadingIndicator() {
       aria-live="polite"
       aria-label="Opening page"
       title="Opening…"
-      className="pointer-events-none inline-flex h-11 w-11 shrink-0 items-center justify-center"
+      className="app-loading-delayed pointer-events-none inline-flex h-11 w-11 shrink-0 items-center justify-center"
     >
       <span className="block h-5 w-5 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-900" />
       <span className="sr-only">Opening page…</span>

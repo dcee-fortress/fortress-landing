@@ -175,6 +175,36 @@ export function ProjectDataProvider({ children }) {
   }, [lightweight, projectId, refresh])
 
   useEffect(() => {
+    if (!lightweight || !/\/dashboard\/ceo-dashboards\/?$/.test(pathname || "")) return undefined
+
+    // Site control shows live valuations, so it has to repaint when synced data arrives.
+    let timer = 0
+    let cancelled = false
+    const scheduleRefresh = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        if (!cancelled) startTransition(() => refresh())
+      }, 500)
+    }
+    const onStorage = (event) => {
+      if (!event.key || !String(event.key).startsWith("grove-")) return
+      scheduleRefresh()
+    }
+    window.addEventListener("grove-shared-storage-change", scheduleRefresh)
+    window.addEventListener("storage", onStorage)
+    void import("@/lib/sharedPersistence")
+      .then(({ getSharedPersistenceReady }) => getSharedPersistenceReady())
+      .then(scheduleRefresh)
+      .catch(() => {})
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+      window.removeEventListener("grove-shared-storage-change", scheduleRefresh)
+      window.removeEventListener("storage", onStorage)
+    }
+  }, [lightweight, pathname, refresh])
+
+  useEffect(() => {
     if (lightweight) return
 
     let sharedRefreshTimer = 0

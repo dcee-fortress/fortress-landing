@@ -10,6 +10,7 @@ import {
   isNextCommand,
 } from './drawingSession.js'
 import { resolveMaterialRate, stockLengthQuantity } from './productPriceList.js'
+import { formatMoney, parsePrice, priceRow } from '@/lib/averagePrice'
 
 export { isNextCommand, DEFAULT_BOQ_PERCENTS, computeBoq }
 
@@ -469,18 +470,12 @@ export const planPriceRows = (lines = [], unitPrices = {}, pricing = {}) =>
     const listed = resolveMaterialRate(`${row.material || ''} ${row.description || ''}`, row.priceKey, pricing)
     const stock = stockLengthQuantity(row.quantity, listed.product)
     const quantity = stock ? stock.quantity : money(row.quantity)
-    const fallback = listed.price || money(pricing[row.priceKey])
-    const hasOverride = Object.prototype.hasOwnProperty.call(unitPrices || {}, row.id)
-    const raw = hasOverride ? unitPrices[row.id] : undefined
-    const unitPriceInput = hasOverride
-      ? raw == null
-        ? ''
-        : String(raw)
-      : fallback
-        ? String(fallback)
-        : ''
-    const unitPrice = unitPriceInput === '' ? 0 : money(unitPriceInput)
-    const totalPrice = round(quantity * unitPrice, 2)
+    const priced = priceRow({
+      id: row.id,
+      quantity,
+      source: listed.price ? listed.source : parsePrice(pricing[row.priceKey]),
+      userPrices: unitPrices,
+    })
     return {
       id: row.id,
       material: row.material,
@@ -491,9 +486,7 @@ export const planPriceRows = (lines = [], unitPrices = {}, pricing = {}) =>
         : row.quantityLabel || `${round(row.quantity, 2)} ${row.unitLabel}`,
       unit: row.unit,
       unitLabel: row.unitLabel,
-      unitPrice,
-      unitPriceInput,
-      totalPrice,
+      ...priced,
       priceKey: listed.priceKey || row.priceKey,
       priceUnit: stock?.priceUnit || row.priceUnit,
       mode: 'length',
@@ -504,13 +497,11 @@ export const formatPlanCostSummary = (priceRows = []) => {
   if (!priceRows.length) return 'No costs yet.'
   const lines = priceRows.map(
     (row) =>
-      `${row.material}: ${row.quantityLabel} × $${Number(row.unitPrice).toFixed(2)}${row.priceUnit || ''} = $${Number(
-        row.totalPrice,
-      ).toFixed(2)}`,
+      `${row.material}: ${row.quantityLabel} × ${formatMoney(row.unitPrice)}${row.priceUnit || ''} = ${formatMoney(row.totalPrice)}`,
   )
   const total = priceRows.reduce((sum, row) => sum + money(row.totalPrice), 0)
   lines.push('')
-  lines.push(`Material cost total = $${round(total, 2).toFixed(2)}`)
+  lines.push(`Material cost total = ${formatMoney(total)}`)
   return lines.join('\n')
 }
 
@@ -534,7 +525,7 @@ export const derivePlanViews = (session, kind, draft, pricing = {}) => {
 export const pricingPatchFromPlanPrices = (priceRows = []) => {
   const patch = {}
   priceRows.forEach((row) => {
-    if (row.priceKey) patch[row.priceKey] = String(row.unitPrice)
+    if (row.priceKey && row.userEdited && row.unitPriceInput !== '') patch[row.priceKey] = String(row.unitPrice)
   })
   return patch
 }

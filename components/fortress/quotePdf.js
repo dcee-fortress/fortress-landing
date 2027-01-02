@@ -1,6 +1,7 @@
 import { jsPDF } from "jspdf"
+import { averagePrice, formatMoney } from "../../lib/averagePrice.js"
 
-const money = (value) => Number(value || 0).toFixed(2)
+const money = (value) => formatMoney(averagePrice(value))
 
 const openUrl = (url) => {
   const opened = window.open(url, "_blank", "noopener,noreferrer")
@@ -91,7 +92,7 @@ function buildQuotePdfDoc({
   doc.text(`Consumables ${boq.consumablesPercent ?? 0}%`, 14, y)
   doc.text(money(boq.consumables), 172, y)
   y += 6
-  doc.text(`Transport ${boq.transportPercent ?? 0}%`, 14, y)
+  doc.text(`Profit ${boq.transportPercent ?? 0}%`, 14, y)
   doc.text(money(boq.transport), 172, y)
   y += 8
   doc.setFont("times", "bold")
@@ -110,6 +111,7 @@ export function quotePdfDataUrl(payload) {
 /** Build the quotation PDF and open it. Returns the data URL stored on the project. */
 export function exportQuotePdf(payload) {
   const doc = buildQuotePdfDoc(payload)
+  if (typeof doc.setDisplayMode === "function") doc.setDisplayMode("original", "continuous")
   const dataUrl = doc.output("datauristring")
   const blobUrl = URL.createObjectURL(doc.output("blob"))
   openUrl(blobUrl)

@@ -11,7 +11,7 @@ const withSerwist = withSerwistInit({
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   allowedDevOrigins: ['127.0.0.1', 'localhost'],
-  serverExternalPackages: ["pg"],
+  serverExternalPackages: ["pg", "pdfjs-dist", "unpdf"],
   env: {
     NEXT_PUBLIC_GROVE_CODE_CHANNEL:
       process.env.VERCEL || process.env.VERCEL_ENV ? "live" : "local",

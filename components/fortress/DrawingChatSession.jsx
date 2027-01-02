@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import DrawingChatBar from './DrawingChatBar'
 import DrawingExplainPane from './DrawingExplainPane'
 import EditableMaterialTable from './EditableMaterialTable'
@@ -11,21 +11,41 @@ import {
   formatCostSummary,
   formatLengthsSummary,
   formatTotalsSummary,
+  lengthMeasureLabel,
+  dimensionRowsFor,
   formatWeightProductsSummary,
   formatWeightScheduleSummary,
   getNextPhase,
   isNextCommand,
   linesFromSchedule,
   pricingPatchFromUnitPrices,
+  userPricePatch,
+  sessionPercentsFor,
+  savedQuoteSession,
   rememberQtyFormula,
+  applyAccountCorrection,
   syncScheduleFromLines,
+  nextTemplateStage,
+  usesStackedTemplates,
   usesWeightPath,
 } from './drawingSession'
+import FormulaAuditPopup from './FormulaAuditPopup'
+import PriceInput from './PriceInput'
+import { PRICE_BASIS, formatMoney, roundMoney } from '@/lib/averagePrice'
+import { popupProofFor } from './takeoffProofModel'
+import { StageProof, TakeoffProof, TakeoffStatus } from './TakeoffProof'
+import { lengthAuditFor, priceAuditFor, weightAuditFor } from './templateAudit'
+import { keepDrawingFile, loadDrawingFile } from './drawingFiles'
 import { looksLikeUserQuestion } from './fabBrain'
 import { safeEvalFormula } from './gateSession'
 import { readOnline } from './offline'
-import { drawingLimitWarning, extractSteelSchedule } from './steelVision'
+import { drawingLimitWarning, extractIfSketch, extractSteelSchedule, memberTakeoffFromExtraction, mergeScheduleWithExtraction } from './steelVision'
+import SketchTakeoff from './SketchTakeoff'
+import { isCurrentSketch, sketchExtraction, sketchUnitWeight } from '@/lib/vision/sketchTakeoff'
 import { exportQuotePdf, openStoredQuotePdf, quotePdfDataUrl } from './quotePdf'
+import { DRAWING_READER_VERSION } from '@/lib/vision/memberTakeoff'
+import { isOutdatedRcRead } from '@/lib/vision/rcCropMerge'
+import { buildRcColumnSchedule } from './rcColumnFormula'
 
 const makeMsg = (role, text) => ({
   id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -52,15 +72,16 @@ const resolveDrawingFile = async (project, cachedFile = null) => {
         type: blob.type || 'application/pdf',
       })
     } catch {
-      return null
+      /* A saved blob URL expires when the page reloads. */
     }
   }
-  return null
+  return loadDrawingFile(project?.drawingFingerprint, project?.drawingName || '')
 }
 
 export default function DrawingChatSession({
   project,
   pricing,
+  accountId = '',
   online,
   onUpdateProject,
   onApplyExtraction,
@@ -80,22 +101,16 @@ export default function DrawingChatSession({
   const [uploadWaitUntil, setUploadWaitUntil] = useState(0)
   const [uploadWaitSec, setUploadWaitSec] = useState(0)
   const [showGeminiHelp, setShowGeminiHelp] = useState(false)
+  const [audit, setAudit] = useState(null)
+  const [proofCrop, setProofCrop] = useState('')
+  const [sketchPage, setSketchPage] = useState('')
   const [session, setSession] = useState(() => {
-    const base = createEmptyDrawingSession()
-    const withPercents =
-      pricing?.transportPercent != null && pricing.transportPercent !== ''
-        ? {
-            ...base,
-            labourPercent: String(pricing.labourPercent ?? base.labourPercent),
-            consumablesPercent: String(pricing.consumablesPercent ?? base.consumablesPercent),
-            transportPercent: String(pricing.transportPercent),
-          }
-        : base
+    const withPercents = sessionPercentsFor(project, pricing)
     // A saved quote opens on the priced BOQ, which is the last page.
     if (project?.quoteSaved && project?.jobType) {
       const lines = linesFromSchedule(project.schedule || [], project.jobType, project.gate)
       return {
-        ...withPercents,
+        ...savedQuoteSession(project, pricing),
         phase: 'boq',
         lines,
         messages: [
@@ -108,26 +123,86 @@ export default function DrawingChatSession({
     }
     // Resume an already-read drawing (e.g. opened from recent projects).
     if (project?.drawing && project?.jobType) {
-      const lines = linesFromSchedule(project.schedule || [], project.jobType, project.gate)
+      const saved = project.drawingSession || {}
+      const rcSchedule =
+        project.jobType === 'rc_columns' && project.extractionJson
+          ? buildRcColumnSchedule(project.extractionJson).schedule
+          : project.schedule || []
+      const lines =
+        project.jobType === 'rc_columns'
+          ? linesFromSchedule(rcSchedule, project.jobType, project.gate)
+          : saved.lines?.length
+            ? saved.lines
+            : linesFromSchedule(project.schedule || [], project.jobType, project.gate)
       return {
         ...withPercents,
-        phase: 'explain',
+        ...saved,
+        phase: saved.phase || (usesStackedTemplates(project) ? 'length_audit' : 'explain'),
         lines,
-        messages: [
-          makeMsg(
-            'assistant',
-            buildDrawingExplanation(project) +
-              '\n\nType next to continue the take-off, or send a correction.',
-          ),
-        ],
+        messages: saved.messages?.length
+          ? saved.messages
+          : usesStackedTemplates(project)
+            ? []
+            : [
+                makeMsg(
+                  'assistant',
+                  buildDrawingExplanation(project) +
+                    '\n\nType next to continue the take-off, or send a correction.',
+                ),
+              ],
       }
     }
     return withPercents
   })
   const views = useMemo(
-    () => deriveSessionViews(session, project, pricing),
-    [session, project, pricing],
+    () => deriveSessionViews(session, project, pricing, accountId),
+    [session, project, pricing, accountId],
   )
+
+  useEffect(() => {
+    if (!project?.drawing || !accountId) return undefined
+    const timer = setTimeout(() => {
+      const derived = deriveSessionViews(session, project, pricing, accountId)
+      onUpdateProject?.({
+        accountId,
+        drawingSession: {
+          lengthOverrides: session.lengthOverrides || {},
+          totalOverrides: session.totalOverrides || {},
+          formulaOverrides: session.formulaOverrides || {},
+          dimensionEdits: session.dimensionEdits || {},
+          weightOverrides: session.weightOverrides || {},
+          unitPrices: session.unitPrices || {},
+          userPrices: session.userPrices || {},
+          materialNames: session.materialNames || {},
+          corrected: session.corrected || {},
+          extraRows: session.extraRows || [],
+          messages: session.messages || [],
+          phase: session.phase,
+          lines: derived.lines,
+        },
+        schedule: syncScheduleFromLines(project.schedule || [], derived.lines, project.jobType),
+      })
+    }, 0)
+    return () => clearTimeout(timer)
+    // Save this account's drawing corrections and conversation as soon as they change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    accountId,
+    project?.id,
+    project?.drawing,
+    session.phase,
+    session.lengthOverrides,
+    session.totalOverrides,
+    session.formulaOverrides,
+    session.dimensionEdits,
+    session.weightOverrides,
+    session.unitPrices,
+    session.userPrices,
+    session.materialNames,
+    session.corrected,
+    session.messages,
+    session.extraRows,
+  ])
 
   // Keep chat bar visible above soft keyboards on mobile.
   useEffect(() => {
@@ -164,6 +239,9 @@ export default function DrawingChatSession({
       ...prev,
       lines,
       lengthOverrides: {},
+      dimensionEdits: {},
+      ...(lines.some((line) => line.rcEngine) ? { formulaOverrides: {}, corrected: {} } : {}),
+      ...(proj.memberTakeoff?.sketch ? { formulaOverrides: {}, corrected: {}, materialNames: {}, extraRows: [], locked: {} } : {}),
       totalOverrides: {},
       weightOverrides: {},
       ...extra,
@@ -222,6 +300,8 @@ export default function DrawingChatSession({
       /* ignore */
     }
     extractAbortRef.current = null
+    lastDrawingFileRef.current = null
+    drawingFilesRef.current = []
     onUpdateProject?.({
       drawing: '',
       drawingName: '',
@@ -230,6 +310,7 @@ export default function DrawingChatSession({
       drawingType: '',
       jobType: '',
       schedule: [],
+      memberTakeoff: null,
       drawingScript: '',
       descriptionConfirmed: false,
       quotePdfHtml: '',
@@ -259,7 +340,15 @@ export default function DrawingChatSession({
 
   const runExtract = async (
     dataUrl,
-    { corrections = '', drawingName = '', fingerprint = '', drawingFile = null, drawingFiles = null, signal } = {},
+    {
+      corrections = '',
+      drawingName = '',
+      fingerprint = '',
+      drawingFile = null,
+      drawingFiles = null,
+      previewUrl,
+      signal,
+    } = {},
   ) => {
     // Gemini whenever this device is online. Offline uploads wait for a connection.
     const preferLocal = !online || !readOnline()
@@ -315,6 +404,8 @@ export default function DrawingChatSession({
         drawingName,
         fingerprint,
         corrections,
+        previewUrl,
+        file: files?.[0] || null,
       })
       return nextProject
     } catch (err) {
@@ -340,6 +431,134 @@ export default function DrawingChatSession({
       patchSession({ busy: false })
     }
   }
+
+  const sketch = project?.memberTakeoff?.sketch || null
+  const sketchPending = isCurrentSketch(sketch) && !sketch.locked
+
+  // Crop previews for a sketch uploaded as a PDF.
+  useEffect(() => {
+    if (!sketch || !isPdfDrawing(project)) return undefined
+    let live = true
+    ;(async () => {
+      const file = await resolveDrawingFile(project, lastDrawingFileRef.current)
+      if (!file) return
+      const { pdfFirstPagesAsDataUrls } = await import('./pdfPageImages.js')
+      const [page] = await pdfFirstPagesAsDataUrls(file, { maxPages: 1, scale: 2, maxEdge: 1600 })
+      if (live && page) setSketchPage(page)
+    })().catch(() => {})
+    return () => {
+      live = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(sketch), project?.drawingFingerprint])
+
+  // An image read before the sketch pipeline is checked once. Only a sketch result replaces it.
+  useEffect(() => {
+    if (project?.jobType !== 'structure' || project.quoteSaved || !String(project.drawing || '').startsWith('data:image/')) return undefined
+    if (extractAbortRef.current || lastDrawingFileRef.current || isCurrentSketch(sketch) || Object.keys(session.corrected || {}).length) return undefined
+    const saved = project.extractionJson
+    const outdated = sketch || (saved && !saved.kind_checked && saved.source !== 'confirmed' && saved.source !== 'warning')
+    if (!outdated) return undefined
+    const checkedKey = `fortress-sketch-checked:${project.drawingFingerprint || project.id}`
+    try {
+      if (!sketch && window.localStorage.getItem(checkedKey)) return undefined
+    } catch {
+      /* Storage may be unavailable. */
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      extractAbortRef.current = controller
+      patchSession({ busy: true })
+      try {
+        const extracted = await extractIfSketch(project.drawing, { signal: controller.signal })
+        if (controller.signal.aborted) return
+        if (!isCurrentSketch(extracted?.sketch)) {
+          window.localStorage.setItem(checkedKey, '1')
+          return
+        }
+        const next = onApplyExtraction?.(extracted, { dataUrl: project.drawing, drawingName: project.drawingName, fingerprint: project.drawingFingerprint })
+        if (next) refreshLinesFromProject(next, { phase: 'length_audit', messages: [], formulaOverrides: {}, corrected: {}, materialNames: {}, extraRows: [], locked: {} })
+      } catch {
+        /* Keep the saved reading. */
+      } finally {
+        if (extractAbortRef.current === controller) extractAbortRef.current = null
+        patchSession({ busy: false })
+      }
+    }, 0)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project?.id, project?.drawingFingerprint])
+
+  useEffect(() => {
+    if (!project?.drawing || project.jobType !== 'structure') return undefined
+    const rows = project.schedule || []
+    if (!rows.length) return undefined
+    const hasLinear = rows.some((row) => row.kind === 'linear' || row.unit === 'm' || Number(row.meters) > 0)
+    const complete =
+      hasLinear &&
+      rows.every((row) => row.status) &&
+      Number(project.extractionJson?.reader_version) === DRAWING_READER_VERSION &&
+      Array.isArray(project.extractionJson?.steel_schedule) &&
+      project.extractionJson.steel_schedule.length >= 4
+    if (complete || project.memberTakeoff?.sketch) return undefined
+    if (Object.keys(session.corrected || {}).length) return undefined
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      if (cancelled) return
+      const drawingFile = isPdfDrawing(project)
+        ? await resolveDrawingFile(project, lastDrawingFileRef.current)
+        : null
+      if (cancelled || !drawingFile) return
+      lastDrawingFileRef.current = drawingFile
+      await runExtract(project.drawing, {
+        drawingName: project.drawingName,
+        fingerprint: project.drawingFingerprint,
+        drawingFile,
+      })
+    }, 0)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+    // Re-read an older incomplete steel take-off once when this drawing session opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project?.id, project?.drawingFingerprint, project?.jobType])
+
+  useEffect(() => {
+    if (!project?.drawing || project.jobType !== 'rc_columns' || project.quoteSaved) return undefined
+    if (!isOutdatedRcRead(project.extractionJson)) return undefined
+    if (extractAbortRef.current || Object.keys(session.corrected || {}).length) return undefined
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      const drawingFile = await resolveDrawingFile(project, lastDrawingFileRef.current)
+      if (cancelled) return
+      if (!drawingFile) {
+        pushMessages(makeMsg('assistant', 'This saved reading is incomplete. Upload the drawing again to restore the quantities.'))
+        return
+      }
+      lastDrawingFileRef.current = drawingFile
+      const controller = new AbortController()
+      extractAbortRef.current = controller
+      const nextProject = await runExtract(project.drawing, {
+        drawingName: project.drawingName,
+        fingerprint: project.drawingFingerprint,
+        drawingFile,
+        signal: controller.signal,
+      })
+      if (extractAbortRef.current === controller) extractAbortRef.current = null
+      if (!nextProject || controller.signal.aborted) return
+      refreshLinesFromProject(nextProject, { phase: 'length_audit', messages: [], formulaOverrides: {} })
+    }, 0)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+    // Re-read once when an older RC reading lost the schedules its quantities come from.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project?.id, project?.drawingFingerprint, project?.jobType])
 
   const onFileChange = async (event) => {
     if (uploadWaitUntil > Date.now()) {
@@ -415,6 +634,7 @@ export default function DrawingChatSession({
         }
         previewUrl = URL.createObjectURL(new Blob([buffer], { type: 'application/pdf' }))
         dataUrl = 'data:application/pdf;base64,'
+        void keepDrawingFile(fingerprint, file)
         onUpdateProject?.({
           drawing: dataUrl,
           drawingPreviewUrl: previewUrl,
@@ -441,17 +661,22 @@ export default function DrawingChatSession({
         drawingName: files.length > 1 ? files.map((item) => item.name).join(', ') : file.name,
         fingerprint,
         drawingFiles: files,
+        previewUrl,
         signal: controller.signal,
       })
       if (!nextProject || controller.signal.aborted) return
-      const explanation = buildDrawingExplanation(nextProject)
-      refreshLinesFromProject(nextProject, { phase: 'explain' })
-      pushMessages(
-        makeMsg(
-          'assistant',
-          `Recognised as ${jobTypeLabel?.(nextProject.jobType, nextProject.drawingType) || nextProject.jobType}.\n\n${explanation}`,
-        ),
-      )
+      if (usesStackedTemplates(nextProject)) {
+        refreshLinesFromProject(nextProject, { phase: 'length_audit', messages: [] })
+      } else {
+        const explanation = buildDrawingExplanation(nextProject)
+        refreshLinesFromProject(nextProject, { phase: 'explain' })
+        pushMessages(
+          makeMsg(
+            'assistant',
+            `Recognised as ${jobTypeLabel?.(nextProject.jobType, nextProject.drawingType) || nextProject.jobType}.\n\n${explanation}`,
+          ),
+        )
+      }
     } catch (err) {
       if (err?.name === 'AbortError' || controller.signal.aborted) return
       pushMessages(makeMsg('assistant', err?.message || 'Upload failed.'))
@@ -463,7 +688,7 @@ export default function DrawingChatSession({
   }
 
   const syncProjectFromViews = (nextSession = session) => {
-    const derived = deriveSessionViews(nextSession, project, pricing)
+    const derived = deriveSessionViews(nextSession, project, pricing, accountId)
     // Prefer edited totals, then weight products, when writing back to the project schedule.
     const bakedLines = derived.lines.map((line) => {
       const total = derived.totals.find(
@@ -487,6 +712,7 @@ export default function DrawingChatSession({
       marginPercent: String(nextSession.transportPercent ?? ''),
       transportPercent: String(nextSession.transportPercent ?? ''),
       quoteTotal: derived.boq.total,
+      priceBasis: PRICE_BASIS,
       confirmNotes: project.confirmNotes || '',
       descriptionConfirmed: true,
     })
@@ -494,7 +720,31 @@ export default function DrawingChatSession({
     return derived
   }
 
+  const applySketch = (next, keepWeights = false) => {
+    const extractionJson = { ...sketchExtraction(next), reader_version: DRAWING_READER_VERSION }
+    const memberTakeoff = memberTakeoffFromExtraction(extractionJson)
+    const { schedule } = mergeScheduleWithExtraction(extractionJson, [], { replace: true })
+    const updated = { ...project, extractionJson, memberTakeoff, schedule }
+    onUpdateProject?.({ extractionJson, memberTakeoff, schedule, drawingScript: buildDrawingExplanation(updated) })
+    refreshLinesFromProject(updated, { phase: 'length_audit', weightOverrides: keepWeights ? session.weightOverrides : {} })
+  }
+  const setSketchSize = (member, size) => {
+    if (!sketchUnitWeight(member.sectionType, size).kgPerM) return false
+    const match = (type, s) => type === member.sectionType && (s || null) === member.sectionSize
+    applySketch({
+      ...sketch,
+      confirmedBy: 'user',
+      sections: sketch.sections.map((s) => (match(s.type, s.size) ? { ...s, size } : s)),
+      rows: sketch.rows.map((r) => (match(r.sectionType, r.sectionSize) ? { ...r, sectionSize: size } : r)),
+    }, true)
+    return true
+  }
+
   const advancePhase = () => {
+    if (sketchPending) {
+      pushMessages(makeMsg('assistant', 'Confirm the sketch members first.'))
+      return
+    }
     if (!project.drawing && session.phase === 'upload') {
       pushMessages(makeMsg('assistant', 'Upload a drawing first, then type next.'))
       return
@@ -504,26 +754,31 @@ export default function DrawingChatSession({
       return
     }
 
+    if (views.extractionErrors?.length) {
+      pushMessages(makeMsg('assistant', 'This take-off is blocked by an extraction error. Check the proof crop and upload the drawing again.'))
+      return
+    }
     const jobType = project.jobType
     const from = session.phase
-    const to = getNextPhase(from, jobType)
+    const stacked = usesStackedTemplates(project)
+    const to = stacked ? nextTemplateStage(from === 'explain' || from === 'upload' ? 'length_audit' : from) : getNextPhase(from, jobType)
     if (to === from) {
       pushMessages(makeMsg('assistant', 'You are already on the final BOQ. You can save or export PDF.'))
       return
     }
 
     // Persist length edits into lines before leaving edit phases
-    let nextSession = { ...session, phase: to }
+    let nextSession = { ...session, phase: to, locked: { ...(session.locked || {}), [from]: true } }
     if (from === 'edit_lengths' || from === 'edit_length_totals') {
-      const derived = deriveSessionViews(session, project, pricing)
+      const derived = deriveSessionViews(session, project, pricing, accountId)
       nextSession = { ...nextSession, lines: derived.lines }
       syncProjectFromViews(nextSession)
     }
     if (from === 'edit_weights') {
       syncProjectFromViews(nextSession)
     }
-    if (from === 'unit_prices') {
-      const derived = deriveSessionViews(session, project, pricing)
+    if (from === 'unit_prices' || stacked) {
+      const derived = deriveSessionViews(session, project, pricing, accountId)
       const patch = pricingPatchFromUnitPrices(derived.priceRows)
       onPersistPricing?.({
         ...patch,
@@ -536,8 +791,10 @@ export default function DrawingChatSession({
     }
 
     const msgs = []
-    if (to === 'materials_lengths') {
-      const derived = deriveSessionViews(nextSession, project, pricing)
+    if (stacked) {
+      /* The next template is the only thing shown. */
+    } else if (to === 'materials_lengths') {
+      const derived = deriveSessionViews(nextSession, project, pricing, accountId)
       msgs.push(
         makeMsg(
           'assistant',
@@ -552,7 +809,7 @@ export default function DrawingChatSession({
         ),
       )
     } else if (to === 'length_totals') {
-      const derived = deriveSessionViews(nextSession, project, pricing)
+      const derived = deriveSessionViews(nextSession, project, pricing, accountId)
       msgs.push(
         makeMsg(
           'assistant',
@@ -567,7 +824,7 @@ export default function DrawingChatSession({
         ),
       )
     } else if (to === 'weight_schedule') {
-      const derived = deriveSessionViews(nextSession, project, pricing)
+      const derived = deriveSessionViews(nextSession, project, pricing, accountId)
       msgs.push(
         makeMsg(
           'assistant',
@@ -582,7 +839,7 @@ export default function DrawingChatSession({
         ),
       )
     } else if (to === 'weight_products') {
-      const derived = deriveSessionViews(nextSession, project, pricing)
+      const derived = deriveSessionViews(nextSession, project, pricing, accountId)
       msgs.push(
         makeMsg(
           'assistant',
@@ -590,14 +847,6 @@ export default function DrawingChatSession({
         ),
       )
     } else if (to === 'unit_prices') {
-      const derived = deriveSessionViews(nextSession, project, pricing)
-      const seeded = { ...(nextSession.unitPrices || {}) }
-      derived.priceRows.forEach((row) => {
-        if (seeded[row.id] == null || seeded[row.id] === '') {
-          seeded[row.id] = String(row.unitPrice ?? '')
-        }
-      })
-      nextSession = { ...nextSession, unitPrices: seeded }
       msgs.push(
         makeMsg(
           'assistant',
@@ -607,7 +856,7 @@ export default function DrawingChatSession({
         ),
       )
     } else if (to === 'cost_summary') {
-      const derived = deriveSessionViews(nextSession, project, pricing)
+      const derived = deriveSessionViews(nextSession, project, pricing, accountId)
       msgs.push(
         makeMsg(
           'assistant',
@@ -619,7 +868,7 @@ export default function DrawingChatSession({
       msgs.push(
         makeMsg(
           'assistant',
-          `BOQ ready. Material cost $${derived.boq.materials.toFixed(2)}. Adjust labour, consumables, and transport percentages anytime. Total estimated price $${derived.boq.total.toFixed(2)}.`,
+          `BOQ ready. Material cost ${formatMoney(derived.boq.materials)}. Adjust labour, consumables, and transport percentages anytime. Total estimated price ${formatMoney(derived.boq.total)}.`,
         ),
       )
     }
@@ -682,23 +931,51 @@ export default function DrawingChatSession({
     pushMessages(
       makeMsg(
         'assistant',
-        `Updated from your note.\n\n${explanation}\n\nYou are still on the current step — type next to continue, or send another correction.`,
+        usesStackedTemplates(nextProject)
+          ? `Updated from your note.\n\n${explanation}`
+          : `Updated from your note.\n\n${explanation}\n\nYou are still on the current step — type next to continue, or send another correction.`,
       ),
     )
   }
 
   const onSend = async (text) => {
     if (isNextCommand(text)) {
-      pushMessages(makeMsg('user', text))
+      if (!usesStackedTemplates(project)) pushMessages(makeMsg('user', text))
       advancePhase()
       return
     }
+    if (sketch && !looksLikeUserQuestion(text)) {
+      const applied = applyAccountCorrection(text, views, session)
+      const price = applied?.patch?.userPrices ? applied : null
+      if (price) patchSession(price.patch)
+      pushMessages(makeMsg('user', text), makeMsg('assistant', price ? price.message : 'Use Correct members on the first step to change sketch quantities. Fortress recalculates from your rows and does not read the sketch again.'))
+      return
+    }
     if (looksLikeUserQuestion(text)) {
-      const derived = deriveSessionViews(session, project, pricing)
+      const derived = deriveSessionViews(session, project, pricing, accountId)
       pushMessages(
         makeMsg('user', text),
         makeMsg('assistant', answerDrawingQuestion(text, { project, derived })),
       )
+      return
+    }
+    if (project.schedule?.length || usesStackedTemplates(project)) {
+      const derived = deriveSessionViews(session, project, pricing, accountId)
+      const applied = applyAccountCorrection(text, derived, session)
+      pushMessages(makeMsg('user', text))
+      if (applied) {
+        if (applied.formula && !applied.row.rcEngine) {
+          rememberQtyFormula(
+            applied.row.id,
+            { formula: applied.formula, quantity: applied.quantity, material: applied.row.material },
+            accountId,
+          )
+        }
+        patchSession(applied.patch)
+        pushMessages(makeMsg('assistant', applied.message))
+        return
+      }
+      pushMessages(makeMsg('assistant', 'Edit the template cells. Fortress recalculates from those numbers, saves the change for this account, and does not read the drawing again.'))
       return
     }
     await handleCorrection(text)
@@ -712,10 +989,10 @@ export default function DrawingChatSession({
   })
 
   const printBoqPdf = () => {
-    const derived = deriveSessionViews(session, project, pricing)
+    const derived = deriveSessionViews(session, project, pricing, accountId)
     try {
       const quotePdfDataUrl = exportQuotePdf(quotePdfPayload(derived))
-      onUpdateProject?.({ quotePdfDataUrl, quotePdfHtml: buildQuotePdfHtml(derived) })
+      onUpdateProject?.({ quotePdfDataUrl, quotePdfHtml: buildQuotePdfHtml(derived), quoteTotal: derived.boq.total, priceBasis: PRICE_BASIS })
       pushMessages(makeMsg('assistant', 'Quotation PDF exported and opened.'))
     } catch {
       pushMessages(makeMsg('assistant', 'Could not export the PDF. The quote is still on this page.'))
@@ -758,9 +1035,7 @@ export default function DrawingChatSession({
     const linesHtml = priceRows
       .map(
         (row) =>
-          `<tr><td>${row.description || row.material}</td><td>${row.quantityLabel}</td><td>${Number(
-            row.unitPrice,
-          ).toFixed(2)}</td><td>${Number(row.totalPrice).toFixed(2)}</td></tr>`,
+          `<tr><td>${row.description || row.material}</td><td>${row.quantityLabel}</td><td>${formatMoney(row.unitPrice)}</td><td>${formatMoney(row.totalPrice)}</td></tr>`,
       )
       .join('')
     return `<!doctype html><html><head><meta charset="utf-8"/><title>Quote — ${project.name || 'Fabrication'}</title>
@@ -778,13 +1053,13 @@ export default function DrawingChatSession({
       <h2>Material cost summary</h2>
       <table><thead><tr><th>Material</th><th>Qty</th><th>Unit price</th><th>Total</th></tr></thead>
       <tbody>${linesHtml}
-      <tr class="sub"><td colspan="3">Material cost</td><td>$${boq.materials.toFixed(2)}</td></tr>
+      <tr class="sub"><td colspan="3">Material cost</td><td>${formatMoney(boq.materials)}</td></tr>
       </tbody></table>
       <h2>Add-ons</h2>
-      <p>Labour ${boq.labourPercent}%: $${boq.labour.toFixed(2)}</p>
-      <p>Consumables ${boq.consumablesPercent}%: $${boq.consumables.toFixed(2)}</p>
-      <p>Transport ${boq.transportPercent}%: $${boq.transport.toFixed(2)}</p>
-      <p class="tot"><strong>Total estimated price: $${boq.total.toFixed(2)}</strong></p>
+      <p>Labour ${boq.labourPercent}%: ${formatMoney(boq.labour)}</p>
+      <p>Consumables ${boq.consumablesPercent}%: ${formatMoney(boq.consumables)}</p>
+      <p>Profit ${boq.transportPercent}%: ${formatMoney(boq.transport)}</p>
+      <p class="tot"><strong>Total estimated price: ${formatMoney(boq.total)}</strong></p>
       </body></html>`
   }
 
@@ -822,6 +1097,12 @@ export default function DrawingChatSession({
       quotePdfDataUrl: storedPdf,
       quoteSaved: true,
       schedule: derived.schedule,
+      priceBasis: PRICE_BASIS,
+      drawingSession: {
+        ...(project.drawingSession || {}),
+        unitPrices: session.unitPrices || {},
+        userPrices: session.userPrices || {},
+      },
       lines: derived.priceRows.map((row) => ({
         name: row.description || row.material,
         detail: row.quantityLabel,
@@ -831,7 +1112,7 @@ export default function DrawingChatSession({
     pushMessages(
       makeMsg(
         'assistant',
-        `Quote saved at $${derived.boq.total.toFixed(2)}. This page is the bill of quantities with materials and prices. Open the same quote from Projects on the home page.`,
+        `Quote saved at ${formatMoney(derived.boq.total)}. This page is the bill of quantities with materials and prices. Open the same quote from Projects on the home page.`,
       ),
     )
   }
@@ -844,6 +1125,169 @@ export default function DrawingChatSession({
   const showBoq = phase === 'boq'
 
   const pdfDrawing = isPdfDrawing(project)
+  const showStacked = usesStackedTemplates(project) && Boolean(project.drawing) && phase !== 'upload'
+  const stage = phase === 'explain' ? 'length_audit' : phase
+  const locked = Boolean(session.locked?.[stage])
+  const saveLengthFormula = (id, formula) => {
+    const evaluated = safeEvalFormula(formula)
+    const row = (views.totals || []).find((item) => item.id === id)
+    if (row?.rcEngine) {
+      setAudit(null)
+      if (formula === audit?.formula) return
+      if (!(evaluated > 0)) {
+        pushMessages(makeMsg('assistant', `${row.material} was not changed. The formula must give a quantity above 0.`))
+        return
+      }
+      setSession((prev) => ({
+        ...prev,
+        formulaOverrides: { ...(prev.formulaOverrides || {}), [id]: formula },
+        totalOverrides: { ...prev.totalOverrides, [id]: String(evaluated) },
+        corrected: { ...(prev.corrected || {}), [id]: true },
+      }))
+      return
+    }
+    rememberQtyFormula(
+      id,
+      {
+        formula,
+        quantity: evaluated,
+        material: row?.material || id,
+      },
+      accountId,
+    )
+    setSession((prev) => ({
+      ...prev,
+      formulaOverrides: { ...(prev.formulaOverrides || {}), [id]: formula },
+      corrected: { ...(prev.corrected || {}), [id]: true },
+      ...(evaluated != null ? { totalOverrides: { ...prev.totalOverrides, [id]: String(evaluated) } } : {}),
+      messages: [
+        ...prev.messages,
+        makeMsg(
+          'assistant',
+          evaluated != null
+            ? `Saved ${row?.material || id} as ${Number(evaluated).toFixed(3)} m for this account. This conversation will keep that figure.`
+            : `Saved ${row?.material || id} formula for this account.`,
+        ),
+      ],
+    }))
+    setAudit(null)
+  }
+  const openLengthAudit = (row, focusField = '') => {
+    const auditRows = lengthAuditFor(row, project)
+    setAudit({
+      ...auditRows,
+      view: row.rcEngine ? popupProofFor(row, views) : null,
+      kind: 'length',
+      id: row.id,
+      title: row.rcEngine ? `${row.material} formula` : 'Formula',
+      focusField,
+      formula: session.formulaOverrides?.[row.id] || auditRows.formula,
+      resultLabel: lengthMeasureLabel(row),
+    })
+  }
+  const applyDimensionEdits = (update, rowId = '') => {
+    setSession((prev) => {
+      // Totals built from these dimensions must follow the edit.
+      const keep = (map = {}) =>
+        Object.fromEntries(Object.entries(map).filter(([id]) => !views.totals.some((row) => row.id === id && row.rcEngine)))
+      return {
+        ...prev,
+        dimensionEdits: update(prev.dimensionEdits || {}),
+        totalOverrides: keep(prev.totalOverrides),
+        formulaOverrides: keep(prev.formulaOverrides),
+        corrected: { ...keep(prev.corrected), ...(rowId ? { [rowId]: true } : {}) },
+      }
+    })
+  }
+  const withoutChoice = (edit = {}) => {
+    const { choice, count, lengthM, widthM, ...rest } = edit
+    return rest
+  }
+  const saveDimensions = (changed) => {
+    setAudit(null)
+    saveMemberEdits(audit?.memberId, audit?.id, changed)
+  }
+  const saveMemberEdits = (memberId, rowId, changed) => {
+    if (!memberId || !Object.keys(changed).length) return
+    applyDimensionEdits((edits) => {
+      let current = { ...(edits[memberId] || {}) }
+      // Choosing a side of a conflict replaces earlier typed values for it.
+      if (changed.choice) current = withoutChoice(current)
+      if (changed.heightChoice) delete current.heightM
+      return { ...edits, [memberId]: { ...current, ...changed } }
+    }, rowId)
+  }
+  const totalById = (id) => views.totals.find((row) => row.id === id)
+  const chooseConflictDefault = (choice) =>
+    applyDimensionEdits((edits) => ({
+      ...Object.fromEntries(Object.entries(edits).map(([id, edit]) => [id, edit.choice ? withoutChoice(edit) : edit])),
+      _default: { choice },
+    }))
+  const showProofCrop = async (crop) => {
+    const index = Number((String(crop).match(/Crop (\d+)/) || [])[1]) - 1
+    const file = index >= 0 ? await resolveDrawingFile(project, lastDrawingFileRef.current) : null
+    if (!file) return openDrawing()
+    const { pdfRcTilesAsInputs } = await import('./pdfPageImages.js')
+    const [tile] = await pdfRcTilesAsInputs(file, { only: index, dpi: 110 })
+    if (tile) setProofCrop(tile.dataUrl)
+    else openDrawing()
+  }
+  const blocked = Boolean(views.extractionErrors?.length)
+  const totalsTable = (title) => (
+    <EditableMaterialTable
+      mode="totals"
+      title={title}
+      note="Click a quantity to open the formula box. Edit it, then Apply & remember to save it for this account."
+      rows={views.totals}
+      onChangeTotal={(id, value) =>
+        patchSession({ totalOverrides: { ...session.totalOverrides, [id]: value } })
+      }
+      onChangeFormula={(id, value) => {
+        const evaluated = safeEvalFormula(value)
+        patchSession({
+          formulaOverrides: { ...(session.formulaOverrides || {}), [id]: value },
+          ...(evaluated != null
+            ? { totalOverrides: { ...session.totalOverrides, [id]: String(evaluated) } }
+            : {}),
+        })
+      }}
+      onApplyFormula={(id, formula, row) => {
+        const evaluated = safeEvalFormula(formula)
+        const quantity = evaluated != null ? evaluated : row?.lengthM
+        rememberQtyFormula(
+          id,
+          {
+            formula,
+            quantity,
+            material: row?.material,
+          },
+          accountId,
+        )
+        patchSession({
+          formulaOverrides: { ...(session.formulaOverrides || {}), [id]: formula },
+          totalOverrides: {
+            ...session.totalOverrides,
+            ...(quantity != null ? { [id]: String(quantity) } : {}),
+          },
+        })
+        pushMessages(
+          makeMsg(
+            'assistant',
+            evaluated != null
+              ? `Saved ${row?.material || id} formula for this account. Result = ${Number(evaluated).toFixed(3)} m.`
+              : `Saved ${row?.material || id} formula text for this account.`,
+          ),
+        )
+        return {
+          quantity,
+          message:
+            evaluated != null
+              ? `Saved · result ${Number(evaluated).toFixed(3)} m`
+              : 'Formula text saved to memory',
+        }
+      }}
+    />
+  )
 
   return (
     <div className={`drawing-chat-session${project.drawing ? ' has-open-drawing' : ''}`}>
@@ -944,10 +1388,418 @@ export default function DrawingChatSession({
         </section>
       ) : null}
 
+      {showStacked && blocked ? (
+        <section className="drawing-extraction-error" role="alert">
+          <h2>Extraction error</h2>
+          <p>Fortress stopped this take-off because a quantity could not be calculated.</p>
+          {views.extractionErrors.map((error) => (
+            <p key={error.message}>
+              {error.message} Proof: {error.crop}.{' '}
+              <button type="button" className="drawing-length-cell" onClick={() => showProofCrop(error.crop)}>
+                Show proof crop
+              </button>
+            </p>
+          ))}
+          {proofCrop ? <img src={proofCrop} alt="Proof crop from the drawing" /> : null}
+        </section>
+      ) : null}
+
+      {sketch && showStacked && !blocked && ['length_audit', 'template_script', 'boq'].includes(stage) ? (
+        <section className="drawing-templates" aria-label="Sketch take-off">
+          <SketchTakeoff
+            views={views}
+            project={project}
+            imageSrc={pdfDrawing ? sketchPage : project.drawing}
+            onConfirm={(next) => applySketch(next, true)}
+            onWeight={(id, value) => patchSession({ weightOverrides: { ...session.weightOverrides, [id]: value } })}
+            onSize={setSketchSize}
+            showStages={stage !== 'length_audit'}
+            readOnly={Boolean(project.quoteSaved)}
+          />
+        </section>
+      ) : null}
+
+      {!sketch && showStacked && !blocked && stage === 'length_audit' ? (
+        <section className="drawing-templates" aria-label="Length template">
+          <TakeoffProof
+            views={views}
+            project={project}
+            locked={locked}
+            onEdit={(id) => totalById(id) && openLengthAudit(totalById(id))}
+            onChoose={(id, changed) => saveMemberEdits(totalById(id)?.lineIds?.[0], id, changed)}
+            onChooseDefault={chooseConflictDefault}
+          />
+          <details className="takeoff-template">
+          <summary>Edit template</summary>
+          <table className="drawing-material-table drawing-stage-table">
+            <thead>
+              <tr>
+                <th>Material</th>
+                <th>Measurement</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {views.totals.map((row) => (
+                <Fragment key={row.id}>
+                <tr>
+                  <td>
+                    <input
+                      value={row.material}
+                      disabled={locked || Boolean(sketch)}
+                      aria-label={`${row.material} name`}
+                      onChange={(event) =>
+                        patchSession({
+                          materialNames: { ...(session.materialNames || {}), [row.id]: event.target.value },
+                          corrected: { ...(session.corrected || {}), [row.id]: true },
+                        })
+                      }
+                    />
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="drawing-length-cell"
+                      disabled={locked}
+                      aria-label={row.rcEngine ? `${row.material} formula` : undefined}
+                      onClick={() => openLengthAudit(row)}
+                    >
+                      {row.rcEngine && row.memberKind ? `${Number(row.lengthM).toFixed(3)} m3` : lengthMeasureLabel(row)}
+                    </button>
+                  </td>
+                  <td><TakeoffStatus status={row.status} /></td>
+                </tr>
+                {dimensionRowsFor(row).map((dim) => (
+                  <tr key={dim.field} className="drawing-subrow">
+                    <td>{dim.label}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="drawing-length-cell"
+                        disabled={locked}
+                        aria-label={`${row.material} ${dim.label} ${dim.display}`}
+                        onClick={() => openLengthAudit(row, dim.field)}
+                      >
+                        {dim.display}
+                      </button>
+                    </td>
+                    <td />
+                  </tr>
+                ))}
+                </Fragment>
+              ))}
+              {(project.memberTakeoff?.members || [])
+                .filter((member) => !(member.total > 0))
+                .filter((member) => {
+                  const hay = `${member.name || ''} ${member.size || ''}`.toLowerCase()
+                  return !(views.totals || []).some((row) => {
+                    const name = String(row.material || '').toLowerCase()
+                    return name && (hay.includes(name) || name.includes(String(member.name || '').toLowerCase()))
+                  })
+                })
+                .map((member) => (
+                  <tr key={`unclear-${member.name}`}>
+                    <td>{member.size ? `${member.name} ${member.size}` : member.name}</td>
+                    <td>{Number(member.total || 0).toFixed(2)} m</td>
+                    <td><TakeoffStatus status="ASSUMED" /></td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+          </details>
+        </section>
+      ) : null}
+
+      {showStacked && stage === 'weight_audit' ? (
+        <section className="drawing-templates" aria-label="Weight template">
+          <h2>Weight</h2>
+          <table className="drawing-material-table drawing-stage-table">
+            <thead>
+              <tr>
+                <th>Material description</th>
+                <th>Unit weight</th>
+                <th>Total length</th>
+                <th>Total weight</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {views.weightRows.map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <input
+                      value={row.material}
+                      disabled={locked || Boolean(sketch)}
+                      aria-label={`${row.material} description`}
+                      onChange={(event) =>
+                        patchSession({
+                          materialNames: { ...(session.materialNames || {}), [row.id]: event.target.value },
+                          corrected: { ...(session.corrected || {}), [row.id]: true },
+                        })
+                      }
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="number"
+                      value={row.kgPerM ?? ''}
+                      disabled={locked}
+                      aria-label={`${row.material} unit weight`}
+                      onChange={(event) =>
+                        patchSession({
+                          weightOverrides: { ...session.weightOverrides, [row.id]: event.target.value },
+                          corrected: { ...(session.corrected || {}), [row.id]: true },
+                        })
+                      }
+                    />
+                  </td>
+                  <td>{row.kind && row.kind !== 'linear' ? `${row.qty || 0} pcs` : `${Number(row.lengthM || 0).toFixed(2)} m`}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="drawing-length-cell"
+                      disabled={locked}
+                      onClick={() => {
+                        const auditRows = weightAuditFor(row)
+                        setAudit({
+                          kind: 'weight',
+                          id: row.id,
+                          formula: auditRows.formula,
+                          rows: auditRows.rows,
+                          resultLabel: `${Number(row.totalKg || 0).toFixed(2)} kg`,
+                        })
+                      }}
+                    >
+                      {Number(row.totalKg || 0).toFixed(2)} kg
+                    </button>
+                  </td>
+                  <td><TakeoffStatus status={row.status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <StageProof stage="weight_audit" views={views} project={project} />
+        </section>
+      ) : null}
+
+      {showStacked && stage === 'price_audit' ? (
+        <section className="drawing-templates" aria-label="Price template">
+          <h2>Unit price</h2>
+          <table className="drawing-material-table drawing-stage-table">
+            <thead>
+              <tr>
+                <th>Material</th>
+                <th>Quantity</th>
+                <th>{usesWeightPath(project.jobType) && !views.totals.some((row) => row.rcEngine) ? 'Price/kg' : 'Price'}</th>
+                <th>Total price</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {views.priceRows.map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <input
+                      value={row.material}
+                      disabled={locked || Boolean(sketch)}
+                      aria-label={`${row.material} name`}
+                      onChange={(event) =>
+                        patchSession({
+                          materialNames: { ...(session.materialNames || {}), [row.id]: event.target.value },
+                          corrected: { ...(session.corrected || {}), [row.id]: true },
+                        })
+                      }
+                    />
+                  </td>
+                  <td>
+                    {views.totals.find((item) => item.id === row.id)?.extra ? (
+                      <input
+                        type="number"
+                        value={row.quantity ?? ''}
+                        disabled={locked}
+                        aria-label={`${row.material} quantity`}
+                        onChange={(event) => {
+                          const quantity = event.target.value
+                          if (usesWeightPath(project.jobType)) {
+                            const lengthM = views.weightRows.find((item) => item.id === row.id)?.lengthM || 0
+                            patchSession({
+                              extraRows: (session.extraRows || []).map((item) =>
+                                item.id === row.id
+                                  ? {
+                                      ...item,
+                                      weightKg: Number(quantity) || 0,
+                                      kgPerM: lengthM > 0 ? Number(quantity) / lengthM : item.kgPerM,
+                                    }
+                                  : item,
+                              ),
+                              corrected: { ...(session.corrected || {}), [row.id]: true },
+                            })
+                          } else {
+                            patchSession({
+                              extraRows: (session.extraRows || []).map((item) =>
+                                item.id === row.id ? { ...item, lengthM: Number(quantity) || 0 } : item,
+                              ),
+                              totalOverrides: { ...session.totalOverrides, [row.id]: quantity },
+                              corrected: { ...(session.corrected || {}), [row.id]: true },
+                            })
+                          }
+                        }}
+                      />
+                    ) : (
+                      row.quantityLabel
+                    )}
+                  </td>
+                  <td>
+                    <PriceInput
+                      value={row.unitPriceInput ?? row.unitPrice ?? ''}
+                      disabled={locked}
+                      label={`${row.material} unit price`}
+                      onChange={(value) => patchSession(userPricePatch(session, row.id, value))}
+                    />
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="drawing-length-cell"
+                      disabled={locked}
+                      onClick={() => {
+                        const auditRows = priceAuditFor(row)
+                        setAudit({
+                          kind: 'price',
+                          id: row.id,
+                          formula: auditRows.formula,
+                          rows: auditRows.rows,
+                          resultLabel: formatMoney(row.totalPrice),
+                        })
+                      }}
+                    >
+                      {formatMoney(row.totalPrice)}
+                    </button>
+                  </td>
+                  <td><TakeoffStatus status={row.status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {sketch ? null : <button
+            type="button"
+            className="drawing-add-row"
+            disabled={locked}
+            onClick={() =>
+              patchSession({
+                extraRows: [
+                  ...(session.extraRows || []),
+                  { id: `extra-${Date.now()}`, material: 'New material', lengthM: 0, kgPerM: 0 },
+                ],
+              })
+            }
+          >
+            +
+          </button>}
+          <p className="fab-note">Material total: {formatMoney(views.materialCost)}</p>
+          <StageProof stage="price_audit" views={views} project={project} />
+        </section>
+      ) : null}
+
+      {!sketch && showStacked && (stage === 'template_script' || stage === 'boq') ? (
+        <section className="drawing-templates" aria-label="Take-off script">
+          <TakeoffProof views={views} project={project} showStages />
+        </section>
+      ) : null}
+
+      {audit ? (
+        <FormulaAuditPopup
+          key={`${audit.kind}-${audit.id}`}
+          title={audit.title || 'Formula'}
+          view={audit.view}
+          basis={audit.basis}
+          origin={audit.origin}
+          dims={audit.dims}
+          options={audit.options}
+          fixedTotal={audit.fixedTotal}
+          focusField={audit.focusField}
+          onSaveDims={saveDimensions}
+          rows={audit.rows}
+          formula={audit.formula}
+          resultLabel={audit.resultLabel}
+          onClose={() => setAudit(null)}
+          onSaveRow={(opened, formula) => {
+            if (audit.kind !== 'length') {
+              const evaluated = safeEvalFormula(formula)
+              if (audit.kind === 'weight' && evaluated != null) {
+                const lengthM = views.weightRows.find((row) => row.id === audit.id)?.lengthM || 0
+                if (lengthM > 0) {
+                  patchSession({
+                    weightOverrides: { ...session.weightOverrides, [audit.id]: String(evaluated / lengthM) },
+                    corrected: { ...(session.corrected || {}), [audit.id]: true },
+                  })
+                }
+              }
+              if (audit.kind === 'price' && evaluated != null) {
+                const priced = views.priceRows.find((row) => row.id === audit.id)
+                const quantity = priced?.quantity || 0
+                if (quantity > 0 && roundMoney(evaluated / quantity) !== priced.unitPrice) {
+                  patchSession(userPricePatch(session, audit.id, roundMoney(evaluated / quantity).toFixed(2)))
+                }
+              }
+              setAudit(null)
+              return
+            }
+            if (audit.fixedTotal) return setAudit(null)
+            const evaluated = safeEvalFormula(formula)
+            if (evaluated == null) return
+            const nextRows = audit.rows.map((row) => (row.id === opened.id ? { ...row, lengthM: evaluated } : row))
+            if (audit.basis && formula === opened.formula) return setAudit(null)
+            saveLengthFormula(audit.id, nextRows.map((row) => Number(row.lengthM || 0).toFixed(audit.basis ? 3 : 2)).join(' + '))
+          }}
+          onSave={(formula) => {
+            if (audit.kind === 'length') saveLengthFormula(audit.id, formula)
+            else if (audit.kind === 'weight') {
+              const evaluated = safeEvalFormula(formula)
+              if (evaluated != null) {
+                const lengthM = views.weightRows.find((row) => row.id === audit.id)?.lengthM || 0
+                if (lengthM > 0) {
+                  const kgPerM = evaluated / lengthM
+                  setSession((prev) => ({
+                    ...prev,
+                    weightOverrides: { ...prev.weightOverrides, [audit.id]: String(kgPerM) },
+                    corrected: { ...(prev.corrected || {}), [audit.id]: true },
+                    messages: [
+                      ...prev.messages,
+                      makeMsg('assistant', `Saved ${audit.id} weight as ${Number(evaluated).toFixed(2)} kg for this account.`),
+                    ],
+                  }))
+                }
+              }
+              setAudit(null)
+            } else if (audit.kind === 'price') {
+              const evaluated = safeEvalFormula(formula)
+              const priced = views.priceRows.find((row) => row.id === audit.id)
+              const quantity = priced?.quantity || 0
+              if (evaluated != null && quantity > 0 && roundMoney(evaluated / quantity) !== priced.unitPrice) {
+                const unitPrice = roundMoney(evaluated / quantity).toFixed(2)
+                setSession((prev) => ({
+                  ...prev,
+                  ...userPricePatch(prev, audit.id, unitPrice),
+                  messages: [
+                    ...prev.messages,
+                    makeMsg('assistant', `Saved ${audit.id} price for this account.`),
+                  ],
+                }))
+              }
+              setAudit(null)
+            } else {
+              setAudit(null)
+            }
+          }}
+        />
+      ) : null}
+
       <DrawingExplainPane
         messages={session.messages}
         busy={session.busy}
         busyLabel={online && readOnline() ? readLabel : 'Reading the drawing…'}
+        followEnd={!showStacked}
       >
         {showLengthsTable ? (
           <EditableMaterialTable
@@ -959,57 +1811,7 @@ export default function DrawingChatSession({
             }
           />
         ) : null}
-        {showTotalsTable ? (
-          <EditableMaterialTable
-            mode="totals"
-            title="Editable totals"
-            note="Click a quantity to open the formula box. Edit it, then Apply & remember to save it in system memory."
-            rows={views.totals}
-            onChangeTotal={(id, value) =>
-              patchSession({ totalOverrides: { ...session.totalOverrides, [id]: value } })
-            }
-            onChangeFormula={(id, value) => {
-              const evaluated = safeEvalFormula(value)
-              patchSession({
-                formulaOverrides: { ...(session.formulaOverrides || {}), [id]: value },
-                ...(evaluated != null
-                  ? { totalOverrides: { ...session.totalOverrides, [id]: String(evaluated) } }
-                  : {}),
-              })
-            }}
-            onApplyFormula={(id, formula, row) => {
-              const evaluated = safeEvalFormula(formula)
-              const quantity = evaluated != null ? evaluated : row?.lengthM
-              rememberQtyFormula(id, {
-                formula,
-                quantity,
-                material: row?.material,
-              })
-              patchSession({
-                formulaOverrides: { ...(session.formulaOverrides || {}), [id]: formula },
-                totalOverrides: {
-                  ...session.totalOverrides,
-                  ...(quantity != null ? { [id]: String(quantity) } : {}),
-                },
-              })
-              pushMessages(
-                makeMsg(
-                  'assistant',
-                  evaluated != null
-                    ? `Saved ${row?.material || id} formula to system memory. Result = ${Number(evaluated).toFixed(3)} m.`
-                    : `Saved ${row?.material || id} formula text to system memory.`,
-                ),
-              )
-              return {
-                quantity,
-                message:
-                  evaluated != null
-                    ? `Saved · result ${Number(evaluated).toFixed(3)} m`
-                    : 'Formula text saved to memory',
-              }
-            }}
-          />
-        ) : null}
+        {showTotalsTable ? totalsTable('Editable totals') : null}
         {showWeightsTable ? (
           <EditableMaterialTable
             mode="weights"
@@ -1026,7 +1828,7 @@ export default function DrawingChatSession({
             title="Unit prices"
             rows={views.priceRows}
             onChangeUnitPrice={(id, value) =>
-              patchSession({ unitPrices: { ...session.unitPrices, [id]: value } })
+              patchSession(userPricePatch(session, id, value))
             }
           />
         ) : null}
@@ -1063,10 +1865,10 @@ export default function DrawingChatSession({
         disabled={false}
         onSend={onSend}
         onNext={() => {
-          pushMessages(makeMsg('user', 'next'))
+          if (!usesStackedTemplates(project)) pushMessages(makeMsg('user', 'next'))
           advancePhase()
         }}
-        showNext={phase !== 'upload' || Boolean(project.drawing)}
+        showNext={!sketchPending && (phase !== 'upload' || Boolean(project.drawing))}
       />
     </div>
   )

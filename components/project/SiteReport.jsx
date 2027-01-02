@@ -25,7 +25,7 @@ const RichTextEditor = dynamic(
   () => import("@/components/project/RichTextEditor").then((mod) => mod.default),
   {
     ssr: false,
-    loading: () => <div className="h-[720px] animate-pulse rounded-xl bg-zinc-100" />,
+    loading: () => <div className="h-[720px] rounded-xl bg-zinc-100" />,
   }
 )
 
@@ -244,9 +244,9 @@ export default function SiteReport({ projectName, projectId, period, file }) {
             />
           ) : (
             <div className="flex h-[720px] flex-col justify-center gap-3 rounded-xl bg-zinc-100 px-6">
-              <div className="h-4 w-40 animate-pulse rounded bg-zinc-200" />
-              <div className="h-3 w-full max-w-xl animate-pulse rounded bg-zinc-200" />
-              <div className="h-3 w-full max-w-lg animate-pulse rounded bg-zinc-200" />
+              <div className="h-4 w-40 rounded bg-zinc-200" />
+              <div className="h-3 w-full max-w-xl rounded bg-zinc-200" />
+              <div className="h-3 w-full max-w-lg rounded bg-zinc-200" />
               <p className="mt-4 text-sm text-zinc-500">Opening site report tables…</p>
             </div>
           )}

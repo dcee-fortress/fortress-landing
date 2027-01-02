@@ -7,7 +7,7 @@ import {
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
-export const maxDuration = 90
+export const maxDuration = 180
 
 export async function POST(request) {
   try {
@@ -24,6 +24,8 @@ export async function POST(request) {
       ip: clientIpFromHeaders(request.headers),
       deviceId: typeof body?.deviceId === "string" ? body.deviceId : "",
       bigPdf: body?.bigPdf === true,
+      pdfDataUrl: typeof body?.pdfDataUrl === "string" ? body.pdfDataUrl : "",
+      sketch: body?.sketch && typeof body.sketch === "object" ? body.sketch : null,
     })
 
     return Response.json(result, {

@@ -8,6 +8,8 @@ import {
 } from './fortressMetadata'
 import { fetchLiveChadcombeOverview } from './liveChadcombe'
 import { loadFabProjects, saveFabProjects } from './fabProjects'
+import QuoteDeleteButton from './QuoteDeleteButton'
+import { savedQuoteTotal } from './drawingSession'
 
 const money = (value) =>
   `$${Number(value || 0).toLocaleString('en-US', {
@@ -54,6 +56,7 @@ export default function CeoProjectsOverview({
   onSelectSite,
   onViewWebsite,
   onOpenProject,
+  fabPricing,
 }) {
   const [tick, setTick] = useState(0)
   // Sub-view for Prixburg CEO Analysis: 'menu' | 'net-profit' | 'gross-profit'
@@ -149,11 +152,9 @@ export default function CeoProjectsOverview({
                   <button type="button" className="fab-recent-open" onClick={() => onOpenProject?.(item)}>
                     <strong>{item.name || 'Project'}</strong>
                     <small>{item.client || 'No client yet'}</small>
-                    <span>{money(item.quoteTotal)}</span>
+                    <span>{money(savedQuoteTotal(item, fabPricing || {}))}</span>
                   </button>
-                  <button type="button" className="fab-quote-delete" onClick={() => deleteProject(item)}>
-                    Delete quotation
-                  </button>
+                  <QuoteDeleteButton name={item.name} onClick={() => deleteProject(item)} />
                 </article>
               ))}
             </div>

@@ -9,6 +9,7 @@ import Icon from "@/components/icon/icon"
 import MaterialScheduleFormulaCell from "@/components/project/MaterialScheduleFormulaCell"
 import RateBuildUpLibraryPanel from "@/components/project/RateBuildUpLibraryPanel"
 import BoqHistoryMatchPanel from "@/components/project/BoqHistoryMatchPanel"
+import { FuelAllocationView, PricingFileView } from "@/components/project/RatePresetTables"
 import { shouldShowBoqHistoryMatch } from "@/lib/boqHistoryMatch"
 import { subscribeGroveStore } from "@/lib/groveClientStore"
 import { useEntryUndo } from "@/lib/useEntryUndo"
@@ -236,6 +237,8 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
   const columns = useMemo(() => rateBuildUpColumnsForMode(contractMode), [contractMode])
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [historyMatchOpen, setHistoryMatchOpen] = useState(false)
+  const [pricingFileOpen, setPricingFileOpen] = useState(false)
+  const [fuelAllocationOpen, setFuelAllocationOpen] = useState(false)
   const [contextMenu, setContextMenu] = useState(null)
   const [tableEpoch, setTableEpoch] = useState(0)
   const [savedMessage, setSavedMessage] = useState("")
@@ -297,6 +300,32 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
       if (editGenerationRef.current === generation) pendingEditRef.current = false
     }, 400)
   }, [flushPersist])
+
+  const flushThenOpenPreset = useCallback((open) => {
+    window.clearTimeout(persistTimerRef.current)
+    window.clearTimeout(syncBoqTimerRef.current)
+    if (rowsRef.current.length > 0) {
+      flushPersist(rowsRef.current, { syncBoq: false, remember: false })
+    }
+    pendingEditRef.current = false
+    open()
+  }, [flushPersist])
+
+  const reloadRateBuildUpFromStore = useCallback(() => {
+    if (pendingEditRef.current && rowsRef.current.length > 0) return
+    const stored = readActualCostAnalysisRows(projectId)
+    if (listBoqAnalysisItems(projectId).length === 0) {
+      rowsRef.current = stored
+      setRows(stored)
+      return
+    }
+    const merged = preserveEnteredBuildUpCells(
+      stored,
+      mergeActualCostAnalysisWithBoq(projectId, stored)
+    )
+    rowsRef.current = merged
+    setRows(merged)
+  }, [projectId])
 
   const flushDescriptionRename = useCallback((immediate = false) => {
     const pending = descriptionRenameRef.current
@@ -1310,6 +1339,24 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
             >
               {contractMode === "sub" ? "Subcontractor mode" : "Main contractor mode"}
             </button>
+            <button
+              type="button"
+              onClick={() => flushThenOpenPreset(() => setPricingFileOpen(true))}
+              title="Open the pricing file"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 transition hover:bg-zinc-50"
+            >
+              <Icon name="file-spreadsheet" size={15} />
+              Pricing file
+            </button>
+            <button
+              type="button"
+              onClick={() => flushThenOpenPreset(() => setFuelAllocationOpen(true))}
+              title="Open fuel allocation"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 transition hover:bg-zinc-50"
+            >
+              <Icon name="fuel" size={15} />
+              Fuel allocation
+            </button>
             {rows.length > 0 ? (
               <>
                 <button
@@ -1552,6 +1599,32 @@ export default function ActualCostAnalysisView({ projectId, projectName, onClose
             </div>
           </div>
         </div>
+      ) : null}
+
+      {pricingFileOpen ? (
+        <PricingFileView
+          projectId={projectId}
+          projectName={projectName}
+          onClose={() => {
+            setPricingFileOpen(false)
+            reloadRateBuildUpFromStore()
+          }}
+          onOpenFuel={() => {
+            setPricingFileOpen(false)
+            setFuelAllocationOpen(true)
+          }}
+        />
+      ) : null}
+
+      {fuelAllocationOpen ? (
+        <FuelAllocationView
+          projectId={projectId}
+          projectName={projectName}
+          onClose={() => {
+            setFuelAllocationOpen(false)
+            reloadRateBuildUpFromStore()
+          }}
+        />
       ) : null}
     </div>
   )

@@ -90,7 +90,7 @@ export default function RodcroftTemplate({
   initialProjectId = '',
   initialView = 'home',
   onBack,
-  backLabel = '← Fortress',
+  backLabel = '← Back',
   onMetadataUpdated,
 }) {
   const [meta, setMeta] = useState(() => getSiteCeoMetadata(site))

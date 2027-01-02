@@ -228,6 +228,98 @@ export async function pdfMemorySignature(fileOrBlob, { signal } = {}) {
   }
 }
 
+/** Render one A1 sheet as 6 overlapping 300 DPI crops, each with its zone text. */
+export async function pdfRcTilesAsInputs(fileOrBlob, { signal, only = null, dpi = 300 } = {}) {
+  if (signal?.aborted) throw abortError()
+  if (typeof document === "undefined") return []
+  const { tileGrid, tileRenderScale, textForTile, zoneForText, tileAt } = await import("@/lib/vision/pdfTileGrid")
+  let pdf = null
+  try {
+    pdf = await openPdf(fileOrBlob, signal)
+    if (!pdf) return []
+    const page = await pdf.getPage(1)
+    const base = page.getViewport({ scale: 1 })
+    const tiles = tileGrid(base.width, base.height)
+    const content = await page.getTextContent()
+    const items = (content.items || [])
+      .map((item) => {
+        const [x, y] = base.convertToViewportPoint(item.transform[4], item.transform[5])
+        return { text: String(item.str || "").trim(), x, y }
+      })
+      .filter((item) => item.text)
+    const scale = tileRenderScale(dpi)
+    const viewport = page.getViewport({ scale })
+    const inputs = []
+    for (const tile of tiles) {
+      if (only != null && tile.index !== only) continue
+      if (signal?.aborted) throw abortError()
+      await yieldToUi()
+      const canvas = document.createElement("canvas")
+      canvas.width = Math.max(1, Math.ceil(tile.width * scale))
+      canvas.height = Math.max(1, Math.ceil(tile.height * scale))
+      const context = canvas.getContext("2d", { willReadFrequently: true, alpha: false })
+      if (context) {
+        context.fillStyle = "#ffffff"
+        context.fillRect(0, 0, canvas.width, canvas.height)
+      }
+      await page.render({
+        canvasContext: context,
+        viewport,
+        canvas,
+        transform: [1, 0, 0, 1, -tile.x * scale, -tile.y * scale],
+      }).promise
+      const zoneText = textForTile(items, tile)
+      inputs.push({
+        dataUrl: canvas.toDataURL("image/jpeg", 0.82),
+        tile: true,
+        tileIndex: tile.index,
+        zoneHint: zoneForText(zoneText),
+        zoneText,
+      })
+      canvas.width = 0
+      canvas.height = 0
+    }
+    if (only == null) {
+      const { rcCloseupRegions } = await import("@/lib/vision/rcDrawingText")
+      for (const region of rcCloseupRegions({ width: base.width, height: base.height, items })) {
+        if (signal?.aborted) throw abortError()
+        await yieldToUi()
+        const zoom = Math.min(scale, 2200 / Math.max(region.width, region.height))
+        const canvas = document.createElement("canvas")
+        canvas.width = Math.ceil(region.width * zoom)
+        canvas.height = Math.ceil(region.height * zoom)
+        const context = canvas.getContext("2d", { alpha: false })
+        if (!context) break
+        context.fillStyle = "#ffffff"
+        context.fillRect(0, 0, canvas.width, canvas.height)
+        await page.render({
+          canvasContext: context,
+          viewport: page.getViewport({ scale: zoom }),
+          canvas,
+          transform: [1, 0, 0, 1, -region.x * zoom, -region.y * zoom],
+        }).promise
+        const home = inputs[tileAt(region.x + region.width / 2, region.y + region.height / 2, tiles)?.index ?? 0]
+        home.closeups = [...(home.closeups || []), { kind: region.kind, owner: region.owner, dataUrl: canvas.toDataURL("image/jpeg", 0.8) }]
+        canvas.width = 0
+        canvas.height = 0
+      }
+    }
+    inputs.pageWidth = base.width
+    inputs.pageHeight = base.height
+    inputs.pageText = items.map((item) => item.text).join(" ")
+    return inputs
+  } catch (error) {
+    if (error?.name === "AbortError") throw error
+    return []
+  } finally {
+    try {
+      await pdf?.destroy?.()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 /** Fingerprint from an ArrayBuffer already in memory (avoids a second full file read). */
 export async function fingerprintArrayBuffer(buffer) {
   try {

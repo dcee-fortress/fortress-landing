@@ -16,7 +16,7 @@ export default function PrixburgTemplate({
   site,
   initialView = 'home',
   onBack,
-  backLabel = '← Fortress',
+  backLabel = '← Back',
   onMetadataUpdated,
 }) {
   const [meta, setMeta] = useState(() => getSiteCeoMetadata(site))

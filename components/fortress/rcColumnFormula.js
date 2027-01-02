@@ -1,3 +1,8 @@
+import { buildBendingSchedule, formatBendingSchedule } from '@/lib/vision/bendingSchedule'
+import { isRcDetailRead, isStrippedRcRead, rcReadFromGeneric } from '@/lib/vision/rcCropMerge'
+import { averagePrice } from '@/lib/averagePrice'
+import { RC_MISSING_ITEMS, calculateRcTakeoff } from '@/lib/vision/rcTakeoff'
+
 /**
  * D01 / D02 — RC Column Layout & Fixing Details
  * Example: Shopping Mall & Lodges, Stand 5660 Kwekwe (LAD 100)
@@ -281,11 +286,205 @@ const money = (value) => {
  * Build editable schedule rows for the fab wizard from a vision extract.
  * Missing drawing values stay empty. Do not fill another project's sizes or totals.
  */
-export const buildRcColumnSchedule = (extracted = {}) => {
+const memberLabel = (kind, row = {}) => {
+  const mark = row.mark || ''
+  const level = row.level ? ` ${row.level}` : ''
+  if (kind === 'base') return `Base ${mark}${level}`.trim()
+  if (kind === 'column') return `Column ${mark}${level}`.trim()
+  if (['beam', 'slab', 'wall'].includes(kind)) return `${kind[0].toUpperCase()}${kind.slice(1)} ${mark}${level}`.trim()
+  return 'Staircase'
+}
+
+const sumFormula = (parts) => parts.map((part) => part.lengthM).join(' + ')
+
+const totalRow = ({ id, role, group, unit, value, result, basis, conflicts = [], subtotal = false }) => {
+  const concrete = group === 'concrete'
+  const priceKey = concrete ? 'concreteC25PerM3' : 'formworkPerM2'
+  const ids = new Set(result.parts.map((part) => part.memberId).filter(Boolean))
+  const notes = result.status === 'CONFLICT' ? conflicts.filter((c) => !ids.size || ids.has(c.memberId)).map((c) => c.message).join(' ') : ''
+  const breakdown = (result.groups || []).map((g) => `${g.label} ${g.volumeM3}`).join(' + ')
+  return {
+    id,
+    role,
+    mark: '',
+    section: role,
+    unit,
+    qty: String(value),
+    meters: String(value),
+    priceKey,
+    defaultRate: RC_COLUMN_DEFAULT_RATES[priceKey],
+    group,
+    rcEngine: true,
+    rcMeta: { subtotal, total: !subtotal },
+    basis,
+    status: result.status,
+    lengthFormula: sumFormula(result.parts),
+    assumption: `${basis}. ${breakdown ? `${breakdown} = ${value} ${unit}.` : ''} ${notes}`.replace(/\s+/g, ' ').trim(),
+    proof: result.parts.map((part) => `${part.label}: ${part.formula} = ${part.lengthM} ${unit}`).join('\n'),
+    memberParts: result.parts,
+  }
+}
+
+/** Template rows for an RC detail drawing. `edits` are the user's dimension changes. */
+export const buildRcDetailSchedule = (extracted = {}, edits = {}) => {
+  const input = isRcDetailRead(extracted) ? extracted : rcReadFromGeneric(extracted)
+  const t = calculateRcTakeoff(input, edits)
+  const schedule = []
+
+  for (const m of t.members) {
+    const { count, lengthM, widthM, heightM } = m.dims
+    const part = t.concrete.parts.find((p) => p.memberId === m.id)
+    const volume = part ? part.lengthM : Number((count * lengthM * widthM * heightM).toFixed(3))
+    const formula = `${count} × ${lengthM} × ${widthM} × ${heightM}`
+    const origin = m.edited
+      ? 'Dimensions edited in this template.'
+      : m.source === 'schedule'
+        ? `Taken from the ${m.kind} schedule${m.toc || m.levelValue ? ` (level ${m.toc || m.levelValue})` : ''}.`
+        : 'Taken from the detail on the drawing.'
+    const assumption = [
+      m.conflict ? m.conflict.message : '',
+      m.heightIssue ? m.heightIssue.message : '',
+      ...m.warnings.map((w) => `CONFLICT: ${w}`),
+      m.assumed.length ? `Not found on the drawing, so Fortress assumed ${m.assumed.join(', ')}.` : '',
+      m.kind === 'staircase' && m.flightCount > 1 ? `Length is the combined going of ${m.flightCount} flights.` : '',
+      origin,
+    ]
+      .filter(Boolean)
+      .join(' ')
+    schedule.push({
+      id: m.id,
+      role: memberLabel(m.kind, m),
+      mark: m.mark || '',
+      section: `${m.length_mm}x${m.width_mm}x${m.depth_mm || m.height_mm}`,
+      unit: 'm3',
+      qty: String(count),
+      meters: String(volume),
+      kgEach: '',
+      weightKg: '',
+      group: 'member',
+      rcEngine: true,
+      rcMeta: { options: [...(m.conflict?.options || []), ...(m.heightIssue?.options || [])] },
+      memberKind: m.kind,
+      dimLengthM: lengthM,
+      dimWidthM: widthM,
+      dimHeightM: heightM,
+      status: m.status,
+      basis: 'Volume = count × length × width × height',
+      lengthFormula: formula,
+      assumption,
+      proof: assumption,
+      source: m.crop,
+      memberParts: [{ id: `${m.id}-volume`, label: memberLabel(m.kind, m), formula, lengthM: volume, note: assumption }],
+    })
+  }
+
+  const issues = [...t.conflicts, ...t.heightConflicts]
+  if (t.members.length) {
+    schedule.push(totalRow({ id: 'concrete-c25', role: 'Total concrete', group: 'concrete', unit: 'm3', value: t.concrete.volumeM3, result: t.concrete, basis: 'Total concrete = sum of all members (count × length × width × height)', conflicts: issues }))
+    for (const f of t.formworkGroups) {
+      schedule.push(totalRow({ id: f.id, role: f.label, group: 'formwork', unit: 'm2', value: f.areaM2, result: f, basis: f.basis, conflicts: issues, subtotal: true }))
+    }
+    schedule.push(totalRow({ id: 'formwork-total', role: 'Total formwork', group: 'formwork', unit: 'm2', value: t.formwork.areaM2, result: t.formwork, basis: 'Total formwork = sum of all formwork subtotals', conflicts: issues }))
+  }
+
+  let netSteelKg = 0
+  for (const r of t.rebar) {
+    const kgEach = unitWeightForSize(r.size)
+    const weightKg = Number((r.lengthM * kgEach).toFixed(2))
+    netSteelKg += weightKg
+    const columnMain = r.parts.filter((p) => p.kind === 'column' && p.role === 'main').reduce((sum, p) => sum + p.lengthM, 0)
+    schedule.push({
+      id: `rebar-${r.size.toLowerCase()}`,
+      role: `Rebar ${r.size}`,
+      mark: r.size,
+      section: r.size,
+      unit: 'm',
+      qty: String(weightKg),
+      meters: String(r.lengthM),
+      kgEach: String(kgEach),
+      weightKg: String(weightKg),
+      priceKey: 'rebarPerKg',
+      defaultRate: RC_COLUMN_DEFAULT_RATES.rebarPerKg,
+      group: 'steel',
+      rcEngine: true,
+      status: r.status,
+      basis: 'Rebar length = bars per member × members × cut length (mm) / 1000',
+      lengthFormula: sumFormula(r.parts),
+      weightFormula: `${r.lengthM} × ${kgEach}`,
+      assumption: `${r.assumed
+        ? `${r.bars} bars. Cut lengths or counts that were not written are assumed from the member sizes, as shown in each formula.`
+        : `${r.bars} bars with cut lengths from the drawing.`}${columnMain ? ` Includes ${Number(columnMain.toFixed(2))} m of column main bars.` : ''}${r.rangeM ? ` Range with ASSUMED bar extents: ${r.rangeM[0].toFixed(2)}–${r.rangeM[1].toFixed(2)} m.` : ''}`,
+      proof: r.proofs.join('\n'),
+      memberParts: r.parts,
+    })
+  }
+
+  const missing = [...new Set([...(extracted.missing || []), ...RC_MISSING_ITEMS])].filter(
+    (item) => !/storey height|roof overhang|link spacing|schedule vs detail|schedule total vs detail/i.test(item),
+  )
+  return {
+    schedule,
+    netSteelKg: Number(netSteelKg.toFixed(1)),
+    concreteM3: t.concrete.volumeM3,
+    formworkM2: t.formwork.areaM2,
+    floorHeightM: 0,
+    storeys: [],
+    bendingSchedule: null,
+    missing,
+    errors: t.errors,
+    checks: [...issues.map((c) => c.message), ...t.checks.map((c) => c.message)],
+    warnings: [
+      ...t.missingRebar.map((c) => ({ status: 'CONFLICT', message: c.message.replace(/^CONFLICT: /, '') })),
+      ...t.conflicts.map((c) => ({ status: 'CONFLICT', memberId: c.memberId, message: c.message.replace(/^CONFLICT on /, '') })),
+      ...t.heightConflicts.map((c) => ({ status: 'CONFLICT', memberId: c.memberId, message: c.message.replace(/^CONFLICT on /, '') })),
+      ...t.checks.filter((c) => c.kind === 'totals' || (c.kind === 'height' && !c.ok)).map((c) => ({ status: 'WARNING', message: c.message.replace(/^Warning: /, '') })),
+    ],
+    conflictDefault: t.conflicts.some((c) => c.values) ? t.defaultChoice : '',
+    pricingUpdates: { ...RC_COLUMN_DEFAULT_RATES },
+    notes: extracted?.notes || (missing.length ? `Missing on this drawing: ${missing.join(', ')}.` : ''),
+  }
+}
+
+/** Whole-sheet RC reads with members but no printed totals go through the same engine. */
+const genericNeedsEngine = (extracted = {}) => {
+  const bars = Array.isArray(extracted?.bar_marks) ? extracted.bar_marks : []
+  if (bars.some((bar) => Number(bar.cutting_mm) > 0 && Number(bar.qty) > 0)) return false
+  if (extracted?.rebar?.length || extracted?.storeys?.length) return false
+  if (Number(extracted?.concrete?.volume_m3) > 0) return false
+  return Boolean(bars.length || extracted?.columns_rc?.length || extracted?.rc_columns?.length || extracted?.bases?.length)
+}
+
+export const buildRcColumnSchedule = (extracted = {}, edits = {}) => {
+  if ((isRcDetailRead(extracted) && !isStrippedRcRead(extracted)) || genericNeedsEngine(extracted)) {
+    return buildRcDetailSchedule(extracted, edits)
+  }
+  const bending = extracted?.bar_marks?.length ? buildBendingSchedule(extracted) : null
+  const recognisedBars = Array.isArray(extracted?.bar_marks) ? extracted.bar_marks : []
+  if (bending) {
+    extracted = {
+      ...extracted,
+      rebar: bending.sizes.map((size) => ({
+        size: size.size,
+        unit_weight: size.unitWeight,
+        total_length_m: size.lengthM,
+        weight_kg: size.weightKg,
+      })),
+      storeys: bending.storeys.map((storey) => ({
+        id: storey.label,
+        label: storey.label,
+        steel_kg: storey.weightKg,
+        rebar: [],
+      })),
+    }
+  }
   const floorHeight =
     money(extracted?.building?.height_m) ||
     money(extracted?.floor_height_m) ||
     0
+  const missing = [...(Array.isArray(extracted?.missing) ? extracted.missing : [])]
+  if (!(floorHeight > 0) && !missing.includes('storey height')) missing.push('storey height')
+  if (!(money(extracted?.link_spacing_mm) > 0) && !missing.includes('link spacing')) missing.push('link spacing')
+  if (!(money(extracted?.cover_mm) > 0) && !missing.includes('cover')) missing.push('cover')
 
   const storeys = Array.isArray(extracted?.storeys) && extracted.storeys.length
     ? extracted.storeys
@@ -333,6 +532,23 @@ export const buildRcColumnSchedule = (extracted = {}) => {
 
   if (Array.isArray(extracted?.rebar) && extracted.rebar.length) {
     extracted.rebar.forEach((item) => pushRebar(item))
+  } else if (recognisedBars.length && !bending) {
+    recognisedBars.forEach((bar) => {
+      const size = normalizeRebarSize(bar.size)
+      if (!size) return
+      rebarFromExtract.push({
+        size,
+        unitWeight: unitWeightForSize(size),
+        totalLengthM: 0,
+        weightKg: 0,
+        weightFromDrawing: false,
+        storey: bar.storey || bar.location || '',
+        mark: bar.mark,
+        qty: bar.qty,
+        spacing_mm: bar.spacing_mm,
+        role: bar.role,
+      })
+    })
   } else if (storeys) {
     storeys.forEach((storey) => {
       ;(storey.rebar || []).forEach((item) => pushRebar(item, storey.label || storey.id || ''))
@@ -350,18 +566,20 @@ export const buildRcColumnSchedule = (extracted = {}) => {
     // Keep drawing Weight; only fill missing side from the other
     if (addKg > 0 && !(addLen > 0) && uw > 0) addLen = Number((addKg / uw).toFixed(1))
     if (addLen > 0 && !(addKg > 0) && uw > 0) addKg = Number((uw * addLen).toFixed(1))
-    if (!(addLen > 0) && !(addKg > 0)) return
+    if (!(addLen > 0) && !(addKg > 0) && !r.mark) return
     const prev = bySize.get(size) || {
       size,
       unitWeight: uw,
       totalLengthM: 0,
       weightKg: 0,
       weightFromDrawing: false,
+      marks: [],
     }
     prev.unitWeight = uw
     prev.totalLengthM = Number((prev.totalLengthM + addLen).toFixed(1))
     prev.weightKg = Number((prev.weightKg + addKg).toFixed(1))
     prev.weightFromDrawing = prev.weightFromDrawing || fromDrawing
+    if (r.mark) prev.marks.push(r)
     bySize.set(size, prev)
   }
 
@@ -396,9 +614,18 @@ export const buildRcColumnSchedule = (extracted = {}) => {
       concreteM3 += concreteVolumeM3(size, h, qty)
       formworkM2 += formworkAreaM2(size, h, qty)
     })
-    concreteM3 = Number(concreteM3.toFixed(3))
-    formworkM2 = Number(formworkM2.toFixed(2))
   }
+  for (const base of extracted?.bases || []) {
+    const lengthM = Number(base.length_mm) / 1000
+    const widthM = Number(base.width_mm) / 1000
+    const depthM = Number(base.depth_mm) / 1000
+    const qty = money(base.qty)
+    if (!(lengthM > 0 && widthM > 0 && depthM > 0 && qty > 0)) continue
+    if (!money(extracted?.concrete?.volume_m3)) concreteM3 += lengthM * widthM * depthM * qty
+    if (!money(extracted?.formwork?.area_m2)) formworkM2 += 2 * (lengthM + widthM) * depthM * qty
+  }
+  concreteM3 = Number(concreteM3.toFixed(3))
+  formworkM2 = Number(formworkM2.toFixed(2))
 
   const storeyLines =
     storeys?.map((s) => ({
@@ -444,8 +671,85 @@ export const buildRcColumnSchedule = (extracted = {}) => {
         priceKey: 'rebarPerKg',
         defaultRate: RC_COLUMN_DEFAULT_RATES.rebarPerKg,
         group: 'steel',
+        lengthFormula: bending?.sizes.find((size) => size.size === r.size)?.marksFormula || '',
+        weightFormula: bending?.sizes.find((size) => size.size === r.size)?.weightFormula || '',
+        status: r.totalLengthM > 0 ? 'CALCULATED' : 'ASSUMED',
+        proof: (r.marks || []).map((mark) => `${mark.mark} @ ${mark.storey || mark.location || 'drawing'}`).join('; '),
+        assumption:
+          r.totalLengthM > 0
+            ? ''
+            : `${r.size} is recognised on the drawing. The cutting length was not written, so Fortress has not turned the spacing into a length.`,
+        memberParts: (bending?.marks || [])
+          .filter((mark) => mark.size === r.size)
+          .map((mark, index) => ({
+            id: `rebar-${r.size.toLowerCase()}-${index}`,
+            label: `${mark.storey} mark ${mark.mark} ${mark.role}: ${mark.lengthFormula} = ${mark.lengthM.toFixed(2)} m`,
+            lengthM: mark.lengthM,
+          }))
+          .concat(
+            r.totalLengthM > 0
+              ? []
+              : (r.marks || []).map((mark, index) => ({
+                  id: `rebar-${r.size.toLowerCase()}-mark-${index}`,
+                  label: `${mark.storey || ''} ${mark.mark || ''} ${mark.role || ''}`.trim(),
+                  lengthM: 0,
+                })),
+          ),
       }
     })
+
+  for (const base of extracted?.bases || []) {
+    const lengthM = Number(base.length_mm) / 1000
+    const widthM = Number(base.width_mm) / 1000
+    const depthM = Number(base.depth_mm) / 1000
+    const volume = lengthM > 0 && widthM > 0 && depthM > 0 ? Number((lengthM * widthM * depthM * (Number(base.qty) || 0)).toFixed(3)) : 0
+    schedule.push({
+      id: `base-${String(base.mark || 'base').toLowerCase()}`,
+      role: `Base ${base.mark || ''}`.trim(),
+      mark: base.mark || '',
+      section: `${base.length_mm || ''}x${base.width_mm || ''}x${base.depth_mm || ''}`,
+      unit: 'm3',
+      qty: String(base.qty || ''),
+      meters: String(volume),
+      kgEach: '',
+      weightKg: '',
+      group: 'member',
+      status: 'CALCULATED',
+      assumption: `${base.qty || 0} × ${lengthM} × ${widthM} × ${depthM} = ${volume} m3 from the written base size.`,
+    })
+  }
+  for (const column of extracted?.columns_rc || []) {
+    schedule.push({
+      id: `column-${String(column.mark || 'column').toLowerCase()}-${schedule.length}`,
+      role: `Column ${column.mark || ''}`.trim(),
+      mark: column.mark || '',
+      section: column.size || '',
+      unit: 'qty',
+      qty: String(column.qty || ''),
+      meters: '',
+      kgEach: '',
+      weightKg: '',
+      group: 'member',
+      status: 'CONFIRMED',
+      assumption: `${column.qty || 0} columns, size ${column.size || 'not written'}. ${column.bars || ''}`.trim(),
+    })
+  }
+  if (extracted?.stairs?.flights?.length || extracted?.stairs?.count) {
+    schedule.push({
+      id: 'staircase',
+      role: 'Staircase',
+      mark: '',
+      section: extracted.stairs.waist_mm ? `waist ${extracted.stairs.waist_mm} mm` : '',
+      unit: 'qty',
+      qty: String(extracted.stairs.count || ''),
+      meters: '',
+      kgEach: '',
+      weightKg: '',
+      group: 'member',
+      status: 'CONFIRMED',
+      assumption: `${extracted.stairs.count || ''} staircases. ${extracted.stairs.risers || ''} risers, ${extracted.stairs.treads || ''} treads, waist ${extracted.stairs.waist_mm || ''} mm.`.trim(),
+    })
+  }
 
   schedule.push({
     id: 'concrete-c25',
@@ -484,14 +788,17 @@ export const buildRcColumnSchedule = (extracted = {}) => {
     formworkM2,
     floorHeightM: height,
     storeys: storeyLines,
+    bendingSchedule: bending,
+    missing,
     pricingUpdates: { ...RC_COLUMN_DEFAULT_RATES },
     notes:
       extracted?.notes ||
-      'Formula: Weight = Unit Weight × Length. Add 10% wastage/laps + binding wire.',
+      (missing.length ? `Missing on this drawing: ${missing.join(', ')}.` : ''),
   }
 }
 
 export const formatRcColumnScript = (project = {}) => {
+  if (project.bendingSchedule?.marks?.length) return formatBendingSchedule(project.bendingSchedule)
   const lines = []
   lines.push('Drawing type: RC column layout & fixing details (D01 / D02).')
   lines.push('Pricing: Steel + Concrete + Formwork (Zim QS build-up).')
@@ -546,6 +853,8 @@ export const formatRcColumnScript = (project = {}) => {
   ;(project.schedule || []).forEach((row) => {
     if (row.group === 'concrete' || /concrete/i.test(row.role)) {
       lines.push(`• Concrete ${row.section}: ${row.qty} m³`)
+    } else if (row.rcMeta?.subtotal) {
+      lines.push(`• ${row.role}: ${row.qty} m²`)
     } else if (row.group === 'formwork' || /formwork/i.test(row.role)) {
       lines.push(`• Formwork: ${row.qty} m²`)
     }
@@ -605,10 +914,10 @@ export const rcColumnQuote = (project, pricing = {}) => {
   const wasteFactor = money(pricing.rcWasteFactor) || 1.1
   const marginPercent =
     money(project.marginPercent) || money(pricing.rcMarginPercent) || money(pricing.marginPercent) || 15
-  const rebarRate = money(pricing.rebarPerKg) || 1.25
-  const fixRate = money(pricing.rebarFixPerKg) || 0.3
-  const concRate = money(pricing.concreteC25PerM3) || 140
-  const formRate = money(pricing.formworkPerM2) || 15
+  const rebarRate = averagePrice(pricing.rebarPerKg) || 1.25
+  const fixRate = averagePrice(pricing.rebarFixPerKg) || 0.3
+  const concRate = averagePrice(pricing.concreteC25PerM3) || 140
+  const formRate = averagePrice(pricing.formworkPerM2) || 15
 
   const steelRows = (project.schedule || [])
     .filter((row) => row.group === 'steel' || (/^Y\d+/i.test(row.section) && row.unit === 'kg'))
@@ -617,7 +926,7 @@ export const rcColumnQuote = (project, pricing = {}) => {
     (row) => row.group === 'concrete' || /concrete/i.test(row.role),
   )
   const formRow = (project.schedule || []).find(
-    (row) => row.group === 'formwork' || /formwork/i.test(row.role),
+    (row) => !row.rcMeta?.subtotal && (row.group === 'formwork' || /formwork/i.test(row.role)),
   )
 
   const netSteelKg = steelRows.reduce((sum, row) => sum + money(row.qty || row.weightKg), 0)

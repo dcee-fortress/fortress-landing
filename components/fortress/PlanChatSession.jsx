@@ -23,6 +23,7 @@ import {
   safeEvalFormula,
 } from './planSession'
 import { askFabBrain, looksLikeCalculationQuestion, looksLikeFormulaCorrection } from './fabBrain'
+import { formatMoney } from '@/lib/averagePrice'
 import { exportQuotePdf, openStoredQuotePdf, quotePdfDataUrl } from './quotePdf'
 
 const makeMsg = (role, text) => ({
@@ -51,6 +52,7 @@ export default function PlanChatSession({
     const explanation = buildPlanExplanation(kind, draft, project.name, project.client)
     return {
       ...base,
+      unitPrices: project?.userPrices || {},
       lines,
       explanation,
       phase: project?.quoteSaved ? 'boq' : base.phase,
@@ -138,12 +140,6 @@ export default function PlanChatSession({
         ),
       )
     } else if (to === 'unit_prices') {
-      const derived = derivePlanViews(nextSession, kind, draft, pricing)
-      const seeded = { ...(nextSession.unitPrices || {}) }
-      derived.priceRows.forEach((row) => {
-        if (seeded[row.id] == null || seeded[row.id] === '') seeded[row.id] = String(row.unitPriceInput ?? row.unitPrice ?? '')
-      })
-      nextSession = { ...nextSession, unitPrices: seeded }
       msgs.push(
         makeMsg(
           'assistant',
@@ -159,7 +155,7 @@ export default function PlanChatSession({
       msgs.push(
         makeMsg(
           'assistant',
-          `BOQ ready. Material cost $${derived.boq.materials.toFixed(2)}. Adjust labour, consumables, and transport %. Total estimated price $${derived.boq.total.toFixed(2)}.`,
+          `BOQ ready. Material cost ${formatMoney(derived.boq.materials)}. Adjust labour, consumables, and transport %. Total estimated price ${formatMoney(derived.boq.total)}.`,
         ),
       )
     }
@@ -305,7 +301,7 @@ export default function PlanChatSession({
     pushMessages(
       makeMsg(
         'assistant',
-        `Quote saved at $${derived.boq.total.toFixed(2)}. This page is the bill of quantities with materials and prices. Open it again from Projects on the home page.`,
+        `Quote saved at ${formatMoney(derived.boq.total)}. This page is the bill of quantities with materials and prices. Open it again from Projects on the home page.`,
       ),
     )
   }
@@ -406,7 +402,13 @@ export default function PlanChatSession({
             title="Unit prices"
             rows={views.priceRows}
             onChangeUnitPrice={(id, value) =>
-              patchSession({ unitPrices: { ...session.unitPrices, [id]: value } })
+              {
+                const userPrices = { ...session.unitPrices }
+                if (value == null) delete userPrices[id]
+                else userPrices[id] = value
+                patchSession({ unitPrices: userPrices })
+                onUpdateProject?.({ userPrices })
+              }
             }
           />
         ) : null}

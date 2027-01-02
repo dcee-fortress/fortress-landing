@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 import { lengthFormula } from './drawingSession'
+import PriceInput from './PriceInput'
+import { TakeoffStatus } from './TakeoffProof'
+import { USER_PRICE, formatMoney } from '@/lib/averagePrice'
 
 /**
  * mode:
@@ -129,6 +132,13 @@ export default function EditableMaterialTable({
                   <th>kg/m</th>
                 </>
               ) : null}
+              {mode === 'mass' ? (
+                <>
+                  <th>Material</th>
+                  <th>kg/m</th>
+                  <th>Mass</th>
+                </>
+              ) : null}
               {mode === 'prices-weight' ? (
                 <>
                   <th>Material description</th>
@@ -214,6 +224,7 @@ export default function EditableMaterialTable({
                         aria-label={`${row.material} total length`}
                       />
                       <span className="drawing-unit">m</span>
+                      {row.formula ? <small className="drawing-formula-line">{row.formula}</small> : null}
                       {formulaPopup(row)}
                     </td>
                   </tr>
@@ -269,6 +280,34 @@ export default function EditableMaterialTable({
                 )
               }
 
+              if (mode === 'mass') {
+                return (
+                  <tr key={row.id}>
+                    <td>
+                      <strong>{row.material}</strong>
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={row.kgPerM ?? ''}
+                        onChange={(event) => onChangeWeight?.(row.id, event.target.value)}
+                        aria-label={`${row.material} kg per m`}
+                      />
+                      <span className="drawing-unit">kg/m</span>
+                    </td>
+                    <td className="drawing-qty-cell">
+                      <button type="button" className="drawing-formula-open" onClick={() => openFormula(row)}>
+                        {Number(row.totalKg || 0).toFixed(2)} kg
+                      </button>
+                      {row.formula ? <small className="drawing-formula-line">{row.formula}</small> : null}
+                      {formulaPopup(row)}
+                    </td>
+                  </tr>
+                )
+              }
+
               if (mode === 'prices-weight' || mode === 'prices-length' || mode === 'prices-gate') {
                 const priceValue =
                   row.unitPriceInput != null ? row.unitPriceInput : row.unitPrice ?? ''
@@ -282,25 +321,14 @@ export default function EditableMaterialTable({
                     </td>
                     <td>{row.quantityLabel}</td>
                     <td>
-                      <input
-                        type="text"
-                        inputMode="decimal"
+                      <PriceInput
                         value={priceValue}
-                        onFocus={(event) => event.target.select()}
-                        onChange={(event) => {
-                          // Keep digits / one decimal only; allow fully empty so clear works.
-                          const next = event.target.value.replace(/[^\d.]/g, '')
-                          const parts = next.split('.')
-                          const cleaned =
-                            parts.length <= 1
-                              ? next
-                              : `${parts[0]}.${parts.slice(1).join('')}`
-                          onChangeUnitPrice?.(row.id, cleaned)
-                        }}
-                        aria-label={`${row.material} unit price`}
+                        onChange={(value) => onChangeUnitPrice?.(row.id, value)}
+                        label={`${row.material} unit price`}
                       />
+                      {row.userPrice ? <span className="price-source-note"><TakeoffStatus status={USER_PRICE} /></span> : null}
                     </td>
-                    <td>${Number(row.totalPrice || 0).toFixed(2)}</td>
+                    <td>{formatMoney(row.totalPrice)}</td>
                   </tr>
                 )
               }

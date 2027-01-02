@@ -2,6 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 import { NETWORK_ACTIONS, offlineActionMessage, readOnline } from './offline'
 import { storage } from './storage'
+import { DRAWING_READER_VERSION } from '@/lib/vision/memberTakeoff'
+import { keepDrawingFile, loadDrawingFile } from './drawingFiles'
+
+const drawingFileFingerprints = new WeakMap()
 import {
   fetchLiveFeed,
   loadLiveFeedCache,
@@ -16,6 +20,7 @@ import {
   jobTypeFromDrawingType,
   loadMasterTemplate,
   mergeScheduleWithExtraction,
+  memberTakeoffFromExtraction,
   normalizeGateDesign,
   normalizeGateType,
   projectToExtraction,
@@ -24,14 +29,18 @@ import {
 } from './steelVision'
 import { RC_COLUMN_DEFAULT_RATES, rcColumnQuote, refreshRcSteelRow, unitWeightForSize } from './rcColumnFormula'
 import { productPricingDefaults, resolveMaterialRate, stockLengthQuantity } from './productPriceList'
+import { LIBRARY_PERCENTS, RC_LIBRARY, STEEL_LIBRARY, keepUserLibraryPrices, libraryUserPrice, savedLibraryItem, storeLibraryPrices } from '@/lib/materialLibraries'
+import { PRICE_BASIS, USER_PRICE, averagePrice, formatMoney, isUserPrice } from '@/lib/averagePrice'
+import PriceInput from './PriceInput'
 import DrawingChatSession from './DrawingChatSession'
-import { openStoredQuotePdf } from './quotePdf'
+import { exportQuotePdf, openStoredQuotePdf, quotePdfDataUrl } from './quotePdf'
 import GateChatSession from './GateChatSession'
 import PlanChatSession from './PlanChatSession'
 import { RODCROFT_ORIGIN } from '@/lib/hostApps'
 import RodcroftTemplate from './RodcroftTemplate'
 import PrixburgTemplate from './PrixburgTemplate'
 import CeoProjectsOverview from './CeoProjectsOverview'
+import QuoteDeleteButton from './QuoteDeleteButton'
 import {
   buildDefaultTemplateMetadata,
   cleanSlug,
@@ -49,7 +58,7 @@ import {
   PALISADE_DEFAULTS,
   BURGLAR_DEFAULTS,
 } from './planSession'
-import { DEFAULT_BOQ_PERCENTS } from './drawingSession'
+import { DEFAULT_BOQ_PERCENTS, repriceSavedQuote, savedQuoteTotal } from './drawingSession'
 import { loadFabProjects, saveFabProjects } from './fabProjects'
 import { accountForSync } from '@/lib/fortressAccountShape'
 import {
@@ -1008,6 +1017,7 @@ const DRAWING_TYPE_LABELS = {
   architectural: 'Architectural plan',
   rc_columns: 'RC columns (D01/D02)',
   column_layout: 'RC column layout',
+  sketch: 'Steel sketch',
   unknown: 'Drawing / plan',
 }
 
@@ -1050,7 +1060,7 @@ const HOME_ADS = [
   {
     id: 'ad-fab',
     kicker: 'Ad',
-    title: 'Fabrication website',
+    title: 'Fabrication Fortress',
     copy: 'Zantac template · $100 a month',
   },
   {
@@ -1064,9 +1074,9 @@ const HOME_ADS = [
 const SYSTEM_TYPES = [
   {
     id: 'fabrication',
-    label: 'Fabrication website',
+    label: 'Fabrication Fortress',
     style: 'Zantac template',
-    how: 'A private Zantac-template fabrication website. Pick a gate design, enter width and height, then choose simple, medium, or complex laser cut. Pay $100 a month, or start a 14 day trial.',
+    how: 'A private Zantac-template Fabrication Fortress. Pick a gate design, enter width and height, then choose simple, medium, or complex laser cut. Pay $100 a month, or start a 14 day trial.',
     preview: GATE_DESIGNS.slice(0, 4).map((gate) => gate.photo),
     slides: GATE_DESIGNS.slice(0, 5).map((gate, index) => ({
       photo: gate.photo,
@@ -1638,9 +1648,8 @@ const ceoFigures = (name = '') => {
   }
 }
 
-const PRICING_KEY = 'fortress-fab-pricing-v5'
+const PRICING_KEY = 'fortress-fab-pricing-v6'
 const emptyFabPricing = () => ({
-  // Gate / small job rates
   tube50PerM: '4.50',
   tube25PerM: '2.20',
   tube16PerM: '1.60',
@@ -1650,26 +1659,14 @@ const emptyFabPricing = () => ({
   flatBarPerM: '1.40',
   uChannelPerM: '8.00',
   sheetPerM2: '12.00',
-  // Structure schedule rates (S-201 style)
-  h120PerM: '18',
-  pfc150PerM: '14',
-  lc125PerM: '6.50',
-  lc100PerM: '5.20',
-  angle50PerM: '3.50',
-  platePerKg: '1.80',
-  boltM16: '1.20',
-  boltM16_88: '1.20',
-  boltM12: '0.80',
-  ibrPerM2: '12.00',
-  foundationPad: '45',
-  lc150PerM: '7.50',
-  // Product Price List (Pricing files/product price list1.xlsx)
   ...productPricingDefaults(),
-  // D01/D02 RC column QS rates (Zim)
   ...RC_COLUMN_DEFAULT_RATES,
-  labourPercent: '65',
-  consumablesPercent: '15',
-  marginPercent: '30',
+  ...LIBRARY_PERCENTS,
+  steelLibrary: {},
+  rcLibrary: {},
+  labourPercent: LIBRARY_PERCENTS.steelLabourPercent,
+  consumablesPercent: LIBRARY_PERCENTS.steelConsumablesPercent,
+  marginPercent: LIBRARY_PERCENTS.steelMarginPercent,
   transportPercent: DEFAULT_BOQ_PERCENTS.transportPercent,
   whatsapp: '',
   visionProvider: 'gemini',
@@ -1720,6 +1717,7 @@ const emptyProject = () => ({
   palisade: emptyPalisadeDraft(),
   burglar: emptyBurglarDraft(),
   schedule: [],
+  memberTakeoff: null,
   rcStoreys: [],
   roofLength: '',
   roofWidth: '',
@@ -1794,26 +1792,35 @@ const yieldToUi = () =>
 const preferLocalVision = () => !readOnline()
 
 const resolveProjectDrawingFile = async (project, cachedFile = null) => {
-  if (cachedFile instanceof File && cachedFile.size > 0) return cachedFile
+  const fingerprint = project?.drawingFingerprint || ''
+  if (cachedFile instanceof File && cachedFile.size > 0) {
+    if (!fingerprint || drawingFileFingerprints.get(cachedFile) === fingerprint) return cachedFile
+  }
   const preview = project?.drawingPreviewUrl
   if (preview && String(preview).startsWith('blob:')) {
     try {
       const blob = await fetch(preview).then((r) => r.blob())
-      return new File([blob], project.drawingName || 'drawing.pdf', {
-        type: blob.type || 'application/pdf',
-      })
+      if (blob.size > 0) {
+        const file = new File([blob], project.drawingName || 'drawing.pdf', {
+          type: blob.type || 'application/pdf',
+        })
+        drawingFileFingerprints.set(file, fingerprint)
+        return file
+      }
     } catch {
-      return null
+      /* A saved blob URL expires when the page reloads. */
     }
   }
-  return null
+  const stored = await loadDrawingFile(fingerprint, project?.drawingName || '')
+  if (stored) drawingFileFingerprints.set(stored, fingerprint)
+  return stored
 }
 
 const findDrawingTemplate = (fingerprint) =>
   loadDrawingTemplates().find((item) => item.fingerprint === fingerprint) || null
 
 const rememberDrawingTemplate = (project, pricingSnapshot = null) => {
-  if (!project?.drawingFingerprint || !project.jobType) return
+  if (!project?.drawingFingerprint || !project.jobType || project.memberTakeoff?.sketch) return
   const natureKey =
     project.natureKey ||
     drawingNatureKey({
@@ -1838,7 +1845,10 @@ const rememberDrawingTemplate = (project, pricingSnapshot = null) => {
     schedule: isScheduleJob(project.jobType)
       ? JSON.parse(JSON.stringify(project.schedule || []))
       : null,
+    memberTakeoff: project.memberTakeoff || null,
+    readerVersion: DRAWING_READER_VERSION,
     rcStoreys: project.jobType === 'rc_columns' ? JSON.parse(JSON.stringify(project.rcStoreys || [])) : [],
+    bendingSchedule: project.bendingSchedule || null,
     drawingScript: project.drawingScript || '',
     confirmNotes: project.confirmNotes || '',
     roofLength: project.roofLength,
@@ -1869,7 +1879,7 @@ const rememberDrawingTemplate = (project, pricingSnapshot = null) => {
     rememberDrawingMemory({
       fingerprint: template.fingerprint,
       fileName: template.fileName,
-      corrections: template.confirmNotes || '',
+      corrections: '',
       extraction: {
         ...projectToExtraction({
           drawingType: template.drawingType,
@@ -1880,6 +1890,7 @@ const rememberDrawingTemplate = (project, pricingSnapshot = null) => {
           confirmNotes: template.confirmNotes,
           drawingScript: template.drawingScript,
           schedule: template.schedule || [],
+          memberTakeoff: template.memberTakeoff,
         }),
         gate: template.gate
           ? {
@@ -1897,6 +1908,7 @@ const rememberDrawingTemplate = (project, pricingSnapshot = null) => {
 /** This phone's copy of a file it has already read. Shared memory also matches the same sheet and learned elements. */
 const findSimilarDrawingTemplate = (fingerprint) => {
   const exact = findDrawingTemplate(fingerprint)
+  if (exact && exact.readerVersion !== DRAWING_READER_VERSION) return null
   if (exact) return { ...exact, match: 'exact' }
   return null
 }
@@ -1909,7 +1921,7 @@ const loadFabPricing = () => {
       saved.visionProvider = 'gemini'
     }
     delete saved.visionApiKey
-    return saved
+    return storeLibraryPrices(saved)
   } catch {
     return emptyFabPricing()
   }
@@ -1932,7 +1944,8 @@ const structureQuote = (project, pricing = emptyFabPricing()) => {
   const marginPercent = pickPercent(project, 'marginPercent', pricing.marginPercent)
   const lines = (project.schedule || []).map((row) => {
     const listed = resolveMaterialRate(`${row.role || ''} ${row.section || ''}`, row.priceKey, pricing)
-    const rate = listed.price || moneyAmount(pricing[row.priceKey])
+    const library = row.priceKey ? savedLibraryItem(row.priceKey, pricing, 'steel') : null
+    const rate = library?.average_price || listed.price || averagePrice(pricing[row.priceKey])
     let amount = 0
     let detail = ''
     if (row.unit === 'm') {
@@ -1968,7 +1981,7 @@ const structureQuote = (project, pricing = emptyFabPricing()) => {
   const wallArea = moneyAmount(project.wallArea)
   const roofArea = roofL * roofW
   const ibrArea = roofArea + wallArea
-  const ibrRate = moneyAmount(pricing.ibrPerM2 || pricing.sheetPerM2)
+  const ibrRate = averagePrice(pricing.ibrPerM2 || pricing.sheetPerM2)
   if (ibrArea > 0) {
     lines.push({
       name: 'IBR Sheets (roof + walls)',
@@ -1978,7 +1991,7 @@ const structureQuote = (project, pricing = emptyFabPricing()) => {
     })
   }
   const pads = moneyAmount(project.foundationPads)
-  const padRate = moneyAmount(pricing.foundationPad)
+  const padRate = averagePrice(pricing.foundationPad)
   if (pads > 0) {
     lines.push({
       name: 'Foundation F1 Pads',
@@ -2103,10 +2116,10 @@ const fabQuote = (draft, pricing = emptyFabPricing()) => {
   const tube25 = pickQty(draft, 'qty25', built.computed25)
   const sheetArea = pickQty(draft, 'qtySheet', built.computedSheet)
   const beam = pickQty(draft, 'qtyBeam', built.computedBeam)
-  const tube50Rate = moneyAmount(pricing.tube50PerM)
-  const tube25Rate = moneyAmount(pricing.tube25PerM)
-  const beamRate = moneyAmount(pricing.uChannelPerM)
-  const sheetRate = moneyAmount(pricing.sheetPerM2)
+  const tube50Rate = averagePrice(pricing.tube50PerM)
+  const tube25Rate = averagePrice(pricing.tube25PerM)
+  const beamRate = averagePrice(pricing.uChannelPerM)
+  const sheetRate = averagePrice(pricing.sheetPerM2)
   const labourPercent = pickPercent(draft, 'labourPercent', pricing.labourPercent)
   const consumablesPercent = pickPercent(draft, 'consumablesPercent', pricing.consumablesPercent)
   const marginPercent = pickPercent(draft, 'marginPercent', pricing.marginPercent)
@@ -2731,7 +2744,7 @@ function OpenedCard({
 function CeoDashboard({
   site,
   onBack,
-  backLabel = '← Fortress',
+  backLabel = '← Back',
   embedded = false,
   initialProjectId = '',
   initialView = 'home',
@@ -3105,8 +3118,6 @@ function FabricationCalculator({
   draft,
   onChange,
   onSave,
-  onRenew,
-  onTrial,
   onBack,
   backLabel = 'Fortress',
   pricing,
@@ -3118,6 +3129,8 @@ function FabricationCalculator({
   canHistoryForward = false,
   onHistoryBack,
   onHistoryForward,
+  onHistoryHome,
+  onNavChange,
   accountId = '',
 }) {
   const initial = calcStateFromPanel(routePanel)
@@ -3130,6 +3143,7 @@ function FabricationCalculator({
   const [menuOpen, setMenuOpen] = useState(false)
   const [note, setNote] = useState('')
   const [priceForm, setPriceForm] = useState(() => ({ ...emptyFabPricing(), ...(pricing || {}) }))
+  const [priceLibrary, setPriceLibrary] = useState('')
   const [projects, setProjects] = useState(() => loadFabProjects(accountId))
   const [project, setProject] = useState(() => emptyProject())
   const [drawingViewer, setDrawingViewer] = useState(null)
@@ -3165,6 +3179,8 @@ function FabricationCalculator({
       client: proj.client,
       confirmNotes: proj.confirmNotes || '',
       rcStoreys: proj.rcStoreys,
+      bendingSchedule: proj.bendingSchedule,
+      memberTakeoff: proj.memberTakeoff,
     })
 
   useEffect(() => {
@@ -3220,7 +3236,53 @@ function FabricationCalculator({
   const quote =
     project.jobType === 'structure' ? structQuote : project.jobType === 'rc_columns' ? rcQuote : gateQuote
 
+  const appRef = useRef(null)
+  const barRef = useRef(null)
+  const [forwardPanel, setForwardPanel] = useState('')
+
+  // The open-drawing bar sticks directly below this header, whatever its height.
+  useEffect(() => {
+    const bar = barRef.current
+    const app = appRef.current
+    if (!bar || !app) return undefined
+    const measure = () => app.style.setProperty('--fab-bar-height', `${bar.offsetHeight}px`)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [])
+
+  const fabPastRef = useRef([])
+  const fabFutureRef = useRef([])
+  const [fabHistTick, setFabHistTick] = useState(0)
+  const snapshotFab = () => ({
+    panel: currentPanel,
+    project,
+    pathMode,
+    gateStep,
+    planStep,
+  })
+  const rememberFab = () => {
+    fabPastRef.current = [...fabPastRef.current, snapshotFab()]
+    fabFutureRef.current = []
+    setFabHistTick((value) => value + 1)
+  }
+  const restoreFab = (snap) => {
+    const next = calcStateFromPanel(snap.panel || 'home')
+    setView(next.view)
+    setStep(next.step)
+    setProject(snap.project || emptyProject())
+    setPathMode(snap.pathMode || '')
+    setGateStep(snap.gateStep || 1)
+    setPlanStep(snap.planStep || 1)
+    setMenuOpen(false)
+    onNavigate?.(snap.panel === 'home' ? '/calc' : `/calc/${snap.panel}`, { replace: true })
+  }
+
   const navigatePanel = (panel, { replace = false } = {}) => {
+    if (!replace && panel !== currentPanel) rememberFab()
+    setForwardPanel('')
     const next = calcStateFromPanel(panel)
     setView(next.view)
     setStep(next.step)
@@ -3243,7 +3305,78 @@ function FabricationCalculator({
 
   const goStep = (nextStep) => navigatePanel(calcPanelFromState('home', nextStep))
 
-  const updateProject = (patch) => setProject((prev) => ({ ...prev, ...patch }))
+  const currentPanel = calcPanelFromState(view, step)
+  const insideFab = currentPanel !== 'home'
+  const showTop = () => {
+    const app = appRef.current
+    const edge = app?.closest('.phone-content')?.getBoundingClientRect().top || 0
+    if (app && app.getBoundingClientRect().top < edge) app.scrollIntoView({ block: 'start' })
+  }
+  const goFabBack = () => {
+    if (fabPastRef.current.length) {
+      const previous = fabPastRef.current[fabPastRef.current.length - 1]
+      fabPastRef.current = fabPastRef.current.slice(0, -1)
+      fabFutureRef.current = [snapshotFab(), ...fabFutureRef.current]
+      setFabHistTick((value) => value + 1)
+      restoreFab(previous)
+      showTop()
+      return
+    }
+    if (!insideFab) {
+      onHistoryBack?.()
+      return
+    }
+    if (onHistoryHome) {
+      setView('home')
+      setStep(0)
+      setMenuOpen(false)
+      onHistoryHome()
+    } else {
+      navigatePanel('home', { replace: true })
+    }
+    setForwardPanel(currentPanel)
+    showTop()
+  }
+  const canFabBack = fabPastRef.current.length > 0 || insideFab
+  const canFabForward = fabFutureRef.current.length > 0 || (!insideFab && Boolean(forwardPanel))
+  void fabHistTick
+  const goFabForward = () => {
+    if (fabFutureRef.current.length) {
+      const next = fabFutureRef.current[0]
+      fabFutureRef.current = fabFutureRef.current.slice(1)
+      fabPastRef.current = [...fabPastRef.current, snapshotFab()]
+      setFabHistTick((value) => value + 1)
+      restoreFab(next)
+      showTop()
+      return
+    }
+    if (!canFabForward) {
+      onHistoryForward?.()
+      return
+    }
+    navigatePanel(forwardPanel)
+    showTop()
+  }
+  const fabNavRef = useRef({})
+  fabNavRef.current = { back: goFabBack, forward: goFabForward }
+  useEffect(() => {
+    if (!onNavChange) return undefined
+    onNavChange({
+      canBack: canFabBack,
+      canForward: canFabForward,
+      back: () => fabNavRef.current.back(),
+      forward: () => fabNavRef.current.forward(),
+    })
+    return () => onNavChange(null)
+  }, [onNavChange, canFabBack, canFabForward])
+
+  const updateProject = (patch) =>
+    setProject((prev) => ({
+      ...prev,
+      ...patch,
+      id: prev.id || patch.id || makeId('proj'),
+      accountId: accountId || prev.accountId || '',
+    }))
 
   const updateGate = (patch) => {
     const nextGate = { ...(project.gate || emptyDrawingDraft()), ...patch }
@@ -3278,6 +3411,17 @@ function FabricationCalculator({
     setProjects(stamped)
   }
 
+  useEffect(() => {
+    if (!accountId || !project?.id || !project?.drawing) return
+    setProjects((prev) => {
+      const next = [{ ...project, accountId, at: Date.now() }, ...prev.filter((item) => item.id !== project.id)].slice(0, 24)
+      saveFabProjects(next, accountId)
+      return next
+    })
+    // Keep this account's drawing corrections on this account only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountId, project?.id, project?.drawing, project?.drawingSession, project?.quoteSaved])
+
   const deleteSavedProject = (item) => {
     if (!item?.id) return
     if (!confirmDeleteTwice(item.name || 'this quotation')) return
@@ -3289,6 +3433,16 @@ function FabricationCalculator({
     const entry = {
       ...project,
       ...(Array.isArray(finalQuote?.schedule) ? { schedule: finalQuote.schedule } : {}),
+      ...(finalQuote?.drawingSession ? { drawingSession: finalQuote.drawingSession } : {}),
+      ...(finalQuote?.priceBasis
+        ? {
+            priceBasis: finalQuote.priceBasis,
+            labourPercent: String(finalQuote.labourPercent ?? ''),
+            consumablesPercent: String(finalQuote.consumablesPercent ?? ''),
+            transportPercent: String(finalQuote.transportPercent ?? ''),
+            marginPercent: String(finalQuote.transportPercent ?? ''),
+          }
+        : {}),
       id: project.id || makeId('proj'),
       quoteTotal: finalQuote?.total || project.quoteTotal || 0,
       quotePdfHtml: finalQuote?.quotePdfHtml || project.quotePdfHtml || '',
@@ -3323,7 +3477,25 @@ function FabricationCalculator({
     goStep(1)
   }
 
-  const openProject = (item) => {
+  const repricedPdf = (item) => {
+    try {
+      const views = repriceSavedQuote(item, rates)
+      return views ? { title: item.name || 'Fabrication quotation', client: item.client || '', priceRows: views.priceRows, boq: views.boq } : null
+    } catch {
+      return null
+    }
+  }
+
+  const openProject = (saved) => {
+    let item = saved
+    const repriced = saved?.quotePdfDataUrl || saved?.quotePdfHtml ? repricedPdf(saved) : null
+    if (repriced) {
+      try {
+        item = { ...saved, quotePdfDataUrl: quotePdfDataUrl(repriced), quotePdfHtml: '', quoteTotal: repriced.boq.total, priceBasis: PRICE_BASIS }
+      } catch {
+        item = saved
+      }
+    }
     const planKind =
       item.planKind ||
       (item.jobType === 'gate' || item.jobType === 'palisade' || item.jobType === 'burglar'
@@ -3344,15 +3516,18 @@ function FabricationCalculator({
     setPlanStep(1)
     if (item.drawing) {
       setPathMode('drawing')
+      if (currentPanel === calcPanelFromState('home', 2)) rememberFab()
       goStep(2)
       return
     }
     if (planKind) {
       setPathMode('plan_manual')
+      if (currentPanel === calcPanelFromState('home', 5)) rememberFab()
       goStep(5)
       return
     }
     setPathMode(item.drawing ? 'drawing' : 'plan_manual')
+    if (currentPanel === calcPanelFromState('home', 5)) rememberFab()
     goStep(5)
   }
 
@@ -3496,6 +3671,10 @@ function FabricationCalculator({
       setNote('Upload a drawing first.')
       return
     }
+    if (project.schedule?.length || project.memberTakeoff?.sketch) {
+      setNote('Edit the template cells. Fortress recalculates locally and does not read the drawing again.')
+      return
+    }
     const localFirst = preferLocalVision()
     setAiBusy(true)
     setNote('')
@@ -3544,13 +3723,15 @@ function FabricationCalculator({
       drawingScript: script,
       descriptionConfirmed: true,
     }
-    const extracted = projectToExtraction(confirmed)
-    const nextMaster = updateMasterFromExtraction(
-      master,
-      extracted,
-      confirmed.name || confirmed.drawingName || drawingTypeLabel(confirmed.drawingType),
-    )
-    setMaster(nextMaster)
+    if (!confirmed.memberTakeoff?.sketch) {
+      const extracted = projectToExtraction(confirmed)
+      const nextMaster = updateMasterFromExtraction(
+        master,
+        extracted,
+        confirmed.name || confirmed.drawingName || drawingTypeLabel(confirmed.drawingType),
+      )
+      setMaster(nextMaster)
+    }
     rememberDrawingTemplate(confirmed, priceForm)
     setProject(confirmed)
     setNote('')
@@ -3617,7 +3798,7 @@ function FabricationCalculator({
     if (!quote) return
     if (needOnline(NETWORK_ACTIONS.whatsapp)) return
     const lines = quote.lines.map((line) => `- ${line.name}: ${line.detail}`).join('\n')
-    const text = `Quote: ${project.name || quote.title}\nClient: ${project.client || '-'}\n${lines}\nMaterials: ${formatPrice(quote.materials)}\nLabour: ${formatPrice(quote.labour)}\nConsumables: ${formatPrice(quote.consumables)}\nMargin: ${formatPrice(quote.margin)}\nFinal: ${formatPrice(quote.total)}`
+    const text = `Quote: ${project.name || quote.title}\nClient: ${project.client || '-'}\n${lines}\nMaterials: ${formatMoney(quote.materials)}\nLabour: ${formatMoney(quote.labour)}\nConsumables: ${formatMoney(quote.consumables)}\nMargin: ${formatMoney(quote.margin)}\nFinal: ${formatMoney(quote.total)}`
     const number = String(pricing?.whatsapp || '').replace(/\D/g, '')
     const href = number
       ? `https://wa.me/${number}?text=${encodeURIComponent(text)}`
@@ -3627,21 +3808,21 @@ function FabricationCalculator({
 
   const openDrawing = async () => {
     const name = project.drawingName || 'Drawing'
-    const file = await resolveProjectDrawingFile(project, drawingFileRef.current)
     const preview = String(project.drawingPreviewUrl || '')
     const drawing = String(project.drawing || '')
     const pdf =
       project.drawingKind === 'pdf' ||
-      /pdf/i.test(file?.type || '') ||
       /\.pdf$/i.test(name) ||
       drawing.startsWith('data:application/pdf') ||
       /\.pdf$/i.test(preview)
-    if (pdf && (file || preview.startsWith('blob:'))) {
-      const src = file ? URL.createObjectURL(file) : preview
-      if (file) drawingFileRef.current = file
+    if (pdf) setDrawingViewer({ src: '', name, kind: 'pdf', pages: [], opening: true })
+    const file = pdf ? await resolveProjectDrawingFile(project, drawingFileRef.current) : null
+    if (pdf && file) {
+      const src = URL.createObjectURL(file)
+      drawingFileRef.current = file
       setDrawingViewer({ src, name, kind: 'pdf', pages: [], opening: true })
       try {
-        const source = file || (await fetch(preview).then((response) => response.blob()))
+        const source = file
         const { pdfFirstPagesAsDataUrls } = await import('./pdfPageImages')
         const pages = await pdfFirstPagesAsDataUrls(source, {
           maxPages: 15,
@@ -3664,7 +3845,8 @@ function FabricationCalculator({
       return
     }
     const src = preview || drawing
-    if (!src || src.endsWith('base64,')) {
+    if (pdf || !src || src.endsWith('base64,')) {
+      setDrawingViewer({ src: '', name, kind: 'missing', pages: [], opening: false })
       setDrawingNote('This drawing is no longer on the phone. Upload the PDF again to open it.')
       return
     }
@@ -3672,7 +3854,7 @@ function FabricationCalculator({
   }
 
   const applySavedPricing = (pricingPatch, { persist = true } = {}) => {
-    const merged = { ...emptyFabPricing(), ...rates, ...pricingPatch }
+    const merged = storeLibraryPrices({ ...emptyFabPricing(), ...rates, ...pricingPatch })
     delete merged.visionApiKey
     setPriceForm(merged)
     if (persist) onSavePricing?.(merged)
@@ -3680,9 +3862,10 @@ function FabricationCalculator({
   }
 
   const applyVisionExtraction = (extracted, baseProject, { fromMemory = false, deferMeta = true } = {}) => {
+    const sketchRead = Boolean(extracted?.sketch)
     const drawingType =
       extracted?.drawing_type || extracted?.drawingType || baseProject.drawingType || 'steel_structure'
-    const jobType = jobTypeFromDrawingType(drawingType, {
+    const jobType = sketchRead ? 'structure' : jobTypeFromDrawingType(drawingType, {
       notes: extracted?.notes,
       name: extracted?.building?.name || baseProject.name || baseProject.drawingName,
     })
@@ -3701,7 +3884,7 @@ function FabricationCalculator({
       schedule: merged.schedule,
     })
     const natureMemory =
-      isScheduleJob(jobType)
+      isScheduleJob(jobType) && !sketchRead
         ? findNaturePriceMemory(natureKey, {
             drawingType: resolvedType,
             schedule: merged.schedule,
@@ -3712,7 +3895,7 @@ function FabricationCalculator({
       if (pricingPatch[key] === undefined || pricingPatch[key] === '') pricingPatch[key] = value
     })
     if (natureMemory?.match === 'exact' && natureMemory?.pricing) {
-      Object.entries(natureMemory.pricing).forEach(([key, value]) => {
+      Object.entries(keepUserLibraryPrices(rates, natureMemory.pricing)).forEach(([key, value]) => {
         if (value !== undefined && value !== '') pricingPatch[key] = value
       })
     }
@@ -3738,6 +3921,9 @@ function FabricationCalculator({
       jobType,
       drawingType: resolvedType,
       drawingSource: source,
+      extractionJson: extracted
+        ? { ...extracted, reader_version: extracted.reader_version || DRAWING_READER_VERSION }
+        : extracted,
       natureKey: isScheduleJob(jobType) ? natureKey : '',
       descriptionConfirmed: false,
       confirmNotes: baseProject.confirmNotes || '',
@@ -3747,7 +3933,10 @@ function FabricationCalculator({
         isScheduleJob(jobType) || (jobType === 'gate' && (merged.schedule || []).length)
           ? merged.schedule
           : [],
+      memberTakeoff: jobType === 'structure' ? memberTakeoffFromExtraction(extracted) : null,
       rcStoreys: jobType === 'rc_columns' ? merged.rcMeta?.storeys || [] : [],
+      bendingSchedule: jobType === 'rc_columns' ? merged.rcMeta?.bendingSchedule || null : null,
+      missingValues: jobType === 'rc_columns' ? merged.rcMeta?.missing || extracted?.missing || [] : extracted?.missing || [],
       roofLength:
         jobType === 'structure' && building.length_m
           ? String(building.length_m)
@@ -3769,7 +3958,7 @@ function FabricationCalculator({
     }
     nextProject.drawingScript = refreshDrawingScript(nextProject)
     setProject(nextProject)
-    if (!deferMeta) {
+    if (!deferMeta && !sketchRead) {
       const nextMaster = updateMasterFromExtraction(
         master,
         extracted,
@@ -3826,6 +4015,8 @@ function FabricationCalculator({
     const buffer = await file.arrayBuffer()
     await yieldToUi()
     const fingerprint = await fingerprintBuffer(buffer, file)
+    drawingFileFingerprints.set(file, fingerprint)
+    if (kind === 'pdf') void keepDrawingFile(fingerprint, file)
     await yieldToUi()
     let dataUrl = ''
     let drawingPreviewUrl = ''
@@ -3864,6 +4055,7 @@ function FabricationCalculator({
         drawingSource: 'memory_pattern',
         natureKey: remembered.natureKey || '',
         schedule: JSON.parse(JSON.stringify(remembered.schedule)),
+        memberTakeoff: remembered.memberTakeoff || null,
         rcStoreys: JSON.parse(JSON.stringify(remembered.rcStoreys || [])),
         roofLength: remembered.roofLength || '',
         roofWidth: remembered.roofWidth || '',
@@ -3884,7 +4076,7 @@ function FabricationCalculator({
           }),
         { drawingType: restored.drawingType, schedule: restored.schedule },
       )
-      if (natureMemory?.match === 'exact' && natureMemory?.pricing) applySavedPricing(natureMemory.pricing)
+      if (natureMemory?.match === 'exact' && natureMemory?.pricing) applySavedPricing(keepUserLibraryPrices(rates, natureMemory.pricing))
       setProject((prev) => ({ ...prev, ...restored, natureKey: natureMemory?.natureKey || restored.natureKey }))
       setObjections(restored.confirmNotes || '')
       rememberDrawingTemplate(
@@ -3985,6 +4177,10 @@ function FabricationCalculator({
 
   const runAiReadAgain = async () => {
     if (!project.drawing) return
+    if (project.schedule?.length || project.memberTakeoff?.sketch) {
+      setDrawingNote('This drawing is already read. Edit the template cells. Fortress does not read the drawing again.')
+      return
+    }
     const localFirst = preferLocalVision()
     setAiBusy(true)
     setDrawingNote(
@@ -4125,20 +4321,20 @@ function FabricationCalculator({
   const wizard = view === 'home'
 
   return (
-    <div className="fab-app">
-      <header className="fab-app-bar">
+    <div className="fab-app" ref={appRef}>
+      <header className="fab-app-bar" ref={barRef}>
         <button type="button" className="fab-menu-btn" aria-label="Open menu" onClick={() => setMenuOpen(true)}>
           ☰
         </button>
         <HistoryNav
-          canBack={canHistoryBack}
-          canForward={canHistoryForward}
-          onBack={onHistoryBack}
-          onForward={onHistoryForward}
+          canBack={canFabBack || canHistoryBack}
+          canForward={canFabForward || canHistoryForward}
+          onBack={goFabBack}
+          onForward={goFabForward}
         />
         <div>
-          <p className="eyebrow">Fabrication website{online ? '' : ' · offline'}</p>
-          <strong>{project.name || 'Fabrication website'}</strong>
+          <p className="eyebrow">Fabrication Fortress{online ? '' : ' · offline'}</p>
+          <strong>{project.name || 'Fabrication Fortress'}</strong>
         </div>
         {onBack ? (
           <button
@@ -4179,22 +4375,13 @@ function FabricationCalculator({
               className={view === 'pricing' ? 'active' : ''}
               onClick={() => {
                 setPriceForm({ ...emptyFabPricing(), ...(pricing || {}) })
+                setPriceLibrary('')
                 goView('pricing')
               }}
             >
               <FabMenuIcon name="pricing" />
               Price list
             </button>
-            {trialActive ? null : (
-              <button
-                type="button"
-                className={view === 'subscriptions' ? 'active' : ''}
-                onClick={() => goView('subscriptions')}
-              >
-                <FabMenuIcon name="subscriptions" />
-                Buy or free trial
-              </button>
-            )}
             <button type="button" className={view === 'documents' ? 'active' : ''} onClick={() => goView('documents')}>
               <FabMenuIcon name="documents" />
               Documents
@@ -4207,7 +4394,7 @@ function FabricationCalculator({
         <main className="fab-home">
           <section className="fab-section">
             <div className="fab-title-row">
-              <h1>Fabrication website</h1>
+              <h1>Fabrication Fortress</h1>
               {!subActive ? <span className="fab-freemium-sticker">$100/month</span> : null}
             </div>
             <p>
@@ -4218,16 +4405,7 @@ function FabricationCalculator({
               <p className="fab-freemium-meter fab-freemium-meter-active" role="status">
                 14 day trial active until {new Date(Number(site?.trialUntil)).toLocaleDateString()}
               </p>
-            ) : (
-              <div className="settings-actions">
-                <button type="button" className="primary-button" onClick={() => onRenew?.('month')}>
-                  Buy
-                </button>
-                <button type="button" className="trial-button" onClick={() => onTrial?.()}>
-                  14 day free trial
-                </button>
-              </div>
-            )}
+            ) : null}
             {!FAB_SUBSCRIPTION_TIER_HIDDEN && !subActive ? (
               <p className="fab-freemium-meter" role="status">
                 $100/month. Pay first, or start a 14 day free trial from Buy CEO Website.
@@ -4270,11 +4448,9 @@ function FabricationCalculator({
                         {item.client ? `${item.client} · ` : ''}
                         {jobTypeLabel(item.jobType, item.drawingType)}
                       </small>
-                      <span>{formatPrice(item.quoteTotal)}</span>
+                      <span>{formatMoney(savedQuoteTotal(item, rates))}</span>
                     </button>
-                    <button type="button" className="fab-quote-delete" onClick={() => deleteSavedProject(item)}>
-                      Delete quotation
-                    </button>
+                    <QuoteDeleteButton name={item.name} onClick={() => deleteSavedProject(item)} />
                   </article>
                 ))}
               </div>
@@ -4354,6 +4530,7 @@ function FabricationCalculator({
           key={project.id || 'draft-drawing'}
           project={project}
           pricing={rates}
+          accountId={accountId}
           online={online}
           jobTypeLabel={jobTypeLabel}
           canUploadDrawing={canUploadDrawing}
@@ -4382,11 +4559,15 @@ function FabricationCalculator({
             const base = {
               ...project,
               drawing: dataUrl,
-              drawingPreviewUrl: project.drawingPreviewUrl || '',
+              drawingPreviewUrl: meta.previewUrl ?? (project.drawingPreviewUrl || ''),
               drawingName: meta.drawingName || project.drawingName,
               drawingFingerprint: meta.fingerprint || project.drawingFingerprint,
               drawingKind: kindFromData || project.drawingKind || 'image',
               confirmNotes: meta.corrections || project.confirmNotes || '',
+            }
+            if (meta.file instanceof File) {
+              drawingFileFingerprints.set(meta.file, base.drawingFingerprint)
+              drawingFileRef.current = meta.file
             }
             return applyVisionExtraction(extracted, base, { deferMeta: true })
           }}
@@ -5434,16 +5615,6 @@ function FabricationCalculator({
                   <strong>{plan.label}</strong>
                   <p>{formatPrice(plan.price)}</p>
                   <small>Unlimited drawings and gate quotes for 30 days</small>
-                  {trialActive ? null : (
-                    <>
-                      <button type="button" className="primary-button" onClick={() => onRenew?.(plan.id)}>
-                        Buy
-                      </button>
-                      <button type="button" className="trial-button" onClick={() => onTrial?.()}>
-                        14 day free trial
-                      </button>
-                    </>
-                  )}
                 </article>
               ))}
             </div>
@@ -5455,125 +5626,124 @@ function FabricationCalculator({
         <main className="fab-home">
           <section className="fab-section">
             <h1>Price list</h1>
-            <h2>Material rates</h2>
-            <div className="fab-size-row">
-              <label>
-                50x50 / m
-                <input
-                  type="number"
-                  value={priceForm.tube50PerM}
-                  onChange={(event) => setPriceForm({ ...priceForm, tube50PerM: event.target.value })}
-                />
-              </label>
-              <label>
-                25x25 / m
-                <input
-                  type="number"
-                  value={priceForm.tube25PerM}
-                  onChange={(event) => setPriceForm({ ...priceForm, tube25PerM: event.target.value })}
-                />
-              </label>
-            </div>
-            <div className="fab-size-row">
-              <label>
-                16x16 / m
-                <input
-                  type="number"
-                  value={priceForm.tube16PerM}
-                  onChange={(event) => setPriceForm({ ...priceForm, tube16PerM: event.target.value })}
-                />
-              </label>
-              <label>
-                76x76 post / m
-                <input
-                  type="number"
-                  value={priceForm.tube76PerM}
-                  onChange={(event) => setPriceForm({ ...priceForm, tube76PerM: event.target.value })}
-                />
-              </label>
-            </div>
-            <div className="fab-size-row">
-              <label>
-                40×40 angle / m
-                <input
-                  type="number"
-                  value={priceForm.angle40PerM}
-                  onChange={(event) => setPriceForm({ ...priceForm, angle40PerM: event.target.value })}
-                />
-              </label>
-              <label>
-                Flat bar / m
-                <input
-                  type="number"
-                  value={priceForm.flatBarPerM}
-                  onChange={(event) => setPriceForm({ ...priceForm, flatBarPerM: event.target.value })}
-                />
-              </label>
-            </div>
-            <div className="fab-size-row">
-              <label>
-                H 120x120 / m
-                <input
-                  type="number"
-                  value={priceForm.h120PerM}
-                  onChange={(event) => setPriceForm({ ...priceForm, h120PerM: event.target.value })}
-                />
-              </label>
-              <label>
-                30×30 angle / m
-                <input
-                  type="number"
-                  value={priceForm.angle30PerM}
-                  onChange={(event) => setPriceForm({ ...priceForm, angle30PerM: event.target.value })}
-                />
-              </label>
-            </div>
-            <div className="fab-size-row">
-              <label>
-                LC 150 / m
-                <input
-                  type="number"
-                  value={priceForm.lc150PerM}
-                  onChange={(event) => setPriceForm({ ...priceForm, lc150PerM: event.target.value })}
-                />
-              </label>
-              <label>
-                Labour %
-                <input
-                  type="number"
-                  value={priceForm.labourPercent}
-                  onChange={(event) => setPriceForm({ ...priceForm, labourPercent: event.target.value })}
-                />
-              </label>
-            </div>
-            <div className="fab-size-row">
-              <label>
-                Profit %
-                <input
-                  type="number"
-                  value={priceForm.marginPercent}
-                  onChange={(event) => setPriceForm({ ...priceForm, marginPercent: event.target.value })}
-                />
-              </label>
-              <label>
-                Consumables %
-                <input
-                  type="number"
-                  value={priceForm.consumablesPercent}
-                  onChange={(event) => setPriceForm({ ...priceForm, consumablesPercent: event.target.value })}
-                />
-              </label>
-            </div>
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => {
-                onSavePricing?.(priceForm)
-                goView('home')
-              }}
-            >
-              Save price list
-            </button>
+            {!priceLibrary ? (
+              <div className="fab-library-buttons">
+                <button type="button" className="primary-button" onClick={() => setPriceLibrary('steel')}>
+                  Structural steel library
+                </button>
+                <button type="button" className="primary-button" onClick={() => setPriceLibrary('rc')}>
+                  RC Reinforcement library
+                </button>
+              </div>
+            ) : (
+              <>
+                <button type="button" className="secondary-button" onClick={() => setPriceLibrary('')}>
+                  Back to libraries
+                </button>
+                <h2>{priceLibrary === 'steel' ? 'Structural steel library' : 'RC Reinforcement library'}</h2>
+                <div className="fab-library-table-wrap">
+                  <table className="fab-library-table">
+                    <thead>
+                      <tr>
+                        <th>Material</th>
+                        <th>Unit weight</th>
+                        <th>Price</th>
+                        <th>Supplier</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(priceLibrary === 'steel' ? STEEL_LIBRARY : RC_LIBRARY).map((row) => {
+                        const key = priceLibrary === 'steel' ? 'steelLibrary' : 'rcLibrary'
+                        const current = savedLibraryItem(row.id, priceForm, priceLibrary)
+                        const storePrice = (record) =>
+                          setPriceForm((prev) => ({ ...prev, [key]: { ...(prev[key] || {}), [row.id]: record } }))
+                        return (
+                          <tr key={row.id}>
+                            <td>
+                              {row.name}
+                              {isUserPrice(current) ? <small> {USER_PRICE}</small> : row.estimated ? <small> EST. PRICE</small> : null}
+                            </td>
+                            <td>{row.unitWeightLabel}</td>
+                            <td>
+                              <PriceInput
+                                value={current.average_price}
+                                label={`${row.name} price`}
+                                onChange={(value) => {
+                                  if (value == null) {
+                                    storePrice({ low_price: current.low_price, high_price: current.high_price, low_price_kg: current.low_price_kg, high_price_kg: current.high_price_kg })
+                                  } else if (value !== '' && value !== '.') {
+                                    storePrice(libraryUserPrice(row.id, priceForm, priceLibrary, value))
+                                  }
+                                }}
+                              />
+                              <small> / {row.priceUnit}</small>
+                            </td>
+                            <td>{row.supplier}</td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="fab-size-row">
+                  <label>
+                    Labour %
+                    <input
+                      type="number"
+                      value={priceLibrary === 'steel' ? priceForm.steelLabourPercent : priceForm.rcLabourPercent}
+                      onChange={(event) =>
+                        setPriceForm({
+                          ...priceForm,
+                          [priceLibrary === 'steel' ? 'steelLabourPercent' : 'rcLabourPercent']: event.target.value,
+                          labourPercent: event.target.value,
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Consumables %
+                    <input
+                      type="number"
+                      value={priceLibrary === 'steel' ? priceForm.steelConsumablesPercent : priceForm.rcConsumablesPercent}
+                      onChange={(event) =>
+                        setPriceForm({
+                          ...priceForm,
+                          [priceLibrary === 'steel' ? 'steelConsumablesPercent' : 'rcConsumablesPercent']: event.target.value,
+                          consumablesPercent: event.target.value,
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+                <div className="fab-size-row">
+                  <label>
+                    Profit %
+                    <input
+                      type="number"
+                      value={priceLibrary === 'steel' ? priceForm.steelMarginPercent : priceForm.rcMarginPercent}
+                      onChange={(event) =>
+                        setPriceForm({
+                          ...priceForm,
+                          [priceLibrary === 'steel' ? 'steelMarginPercent' : 'rcMarginPercent']: event.target.value,
+                          marginPercent: event.target.value,
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => {
+                    onSavePricing?.(storeLibraryPrices(priceForm))
+                    setPriceLibrary('')
+                    goView('home')
+                  }}
+                >
+                  Save library
+                </button>
+              </>
+            )}
           </section>
         </main>
       ) : null}
@@ -5587,25 +5757,33 @@ function FabricationCalculator({
               <div className="fab-saved">
                 {projects.map((item) => (
                   <article key={item.id} className="fab-saved-card">
-                    <button
-                      type="button"
-                      className="fab-saved-open"
-                      onClick={() => openProject(item)}
-                    >
-                      <div>
-                        <strong>{item.name}</strong>
-                        <span>
-                          {item.client || '—'} · {jobTypeLabel(item.jobType, item.drawingType)}
-                        </span>
-                      </div>
-                      <span>{formatPrice(item.quoteTotal)}</span>
-                    </button>
+                    <div className="fab-saved-row">
+                      <button
+                        type="button"
+                        className="fab-saved-open"
+                        onClick={() => openProject(item)}
+                      >
+                        <div>
+                          <strong>{item.name}</strong>
+                          <span>
+                            {item.client || '—'} · {jobTypeLabel(item.jobType, item.drawingType)}
+                          </span>
+                        </div>
+                        <span>{formatMoney(savedQuoteTotal(item, rates))}</span>
+                      </button>
+                      <QuoteDeleteButton name={item.name} onClick={() => deleteSavedProject(item)} />
+                    </div>
                     <div className="fab-saved-doc-actions">
                       {item.quotePdfDataUrl || item.quotePdfHtml ? (
                         <button
                           type="button"
                           className="fab-next-btn fab-btn-outline"
                           onClick={() => {
+                            const repriced = repricedPdf(item)
+                            if (repriced) {
+                              exportQuotePdf(repriced)
+                              return
+                            }
                             if (item.quotePdfDataUrl) {
                               openStoredQuotePdf(item.quotePdfDataUrl)
                               return
@@ -5622,9 +5800,6 @@ function FabricationCalculator({
                       ) : (
                         <span className="fab-note">No quotation PDF yet</span>
                       )}
-                      <button type="button" className="fab-quote-delete" onClick={() => deleteSavedProject(item)}>
-                        Delete quotation
-                      </button>
                       {item.drawing ? (
                         <button
                           type="button"
@@ -5696,7 +5871,9 @@ function FabricationCalculator({
               </button>
             </div>
             {drawingViewer.opening ? <p className="gemini-trying">Opening the drawing...</p> : null}
-            {drawingViewer.kind === 'pdf' && drawingViewer.pages?.length ? (
+            {drawingViewer.kind === 'missing' ? (
+              <p className="fab-note">This drawing is no longer on this device. Upload the PDF again to open it.</p>
+            ) : drawingViewer.kind === 'pdf' && drawingViewer.pages?.length ? (
               <div className="fab-viewer-pages">
                 {drawingViewer.pages.map((page, index) => (
                   <img
@@ -5717,9 +5894,11 @@ function FabricationCalculator({
             ) : !drawingViewer.opening ? (
               <img className="fab-viewer-image" src={drawingViewer.src} alt={drawingViewer.name} />
             ) : null}
-            <a className="fab-next-btn fab-btn-outline" href={drawingViewer.src} target="_blank" rel="noreferrer">
-              Open in new tab
-            </a>
+            {drawingViewer.src ? (
+              <a className="fab-next-btn fab-btn-outline" href={drawingViewer.src} target="_blank" rel="noreferrer">
+                Open in new tab
+              </a>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -5860,6 +6039,7 @@ function App() {
   const [profileTab, setProfileTab] = useState('gallery')
   const [profileWebsitePreview, setProfileWebsitePreview] = useState(false)
   const [fabLaunchProject, setFabLaunchProject] = useState(null)
+  const [fabNav, setFabNav] = useState(null)
   const [ceoAppId, setCeoAppId] = useState('')
   const [compose, setCompose] = useState({
     mode: '',
@@ -6531,6 +6711,16 @@ function App() {
     const parsed = parseHashPath(next, findCompanyRef.current)
     applyParsedRoute(parsed)
     pushPath(next, { replace })
+  }
+
+  // Return to the page that opened fabrication, so the next back press leaves it.
+  const goCalcHome = () => {
+    const stack = navStackRef.current
+    let index = navIndexRef.current
+    while (index >= 0 && /^\/calc\//.test(stack[index] || '')) index -= 1
+    const entry = stack[index] || ''
+    if (/^\/(calc|site\/)/.test(entry)) goAppHistory(index - navIndexRef.current)
+    else navigateApp('/calc', { replace: true })
   }
 
   const goSettingsView = (view, { replace = false } = {}) => {
@@ -7501,6 +7691,10 @@ function App() {
   }
 
   const closeOverlay = () => {
+    if (navIndexRef.current > 0) {
+      goAppHistory(-1)
+      return
+    }
     setOverlay(null)
     pushPath(pathFromNav({ tab, settingsView, overlay: null }))
   }
@@ -7509,7 +7703,15 @@ function App() {
 
   const leavePublished = () => {
     if (typeof window !== 'undefined' && /^\/site\/[^/]+/i.test(window.location.pathname || '')) {
+      if (window.history.length > 1) {
+        window.history.back()
+        return
+      }
       window.location.assign('/#/home')
+      return
+    }
+    if (navIndexRef.current > 0) {
+      goAppHistory(-1)
       return
     }
     setAppRoute({ kind: '', slug: '' })
@@ -7972,12 +8174,16 @@ function App() {
         })()
       : null
 
+  const ownedFabSite = pendingSignup
+    ? null
+    : (signedInAccount?.websites || []).find((site) => site?.id && isFabricationSite(site)) || null
+
   const calcSite =
     publishedSite?.systemType === 'fabrication'
       ? publishedSite
       : signedInAccount?.websites.find((item) => item.systemType === 'fabrication') || {
           id: '',
-          name: 'Fabrication website',
+          name: 'Fabrication Fortress',
           drawings: [],
         }
 
@@ -7992,18 +8198,6 @@ function App() {
     goSettingsView('preview')
   }
 
-  const openFabTrial = () => {
-    setSystemType('fabrication')
-    setPurchaseMode('trial')
-    trialIntentRef.current = true
-    setReactivateSiteId('')
-    setWebsiteDomain('')
-    setDomainEdited(false)
-    setPaymentNote('')
-    setAppRoute({ kind: '', slug: '' })
-    setTab('settings')
-    goSettingsView('tailor')
-  }
 
   const frozenPublished = siteTrialEnded(publishedSite)
     ? publishedSite
@@ -8038,16 +8232,19 @@ function App() {
                 <button type="button" className="text-back" onClick={leavePublished}>
                   Back
                 </button>
-                <h3>Fabrication website</h3>
+                <h3>Fabrication Fortress</h3>
                 <p className="shop-copy">
                   This Zantac template website is $100/month. Pay first, or start a 14 day free trial from Buy CEO Website and use it until the trial ends.
                 </p>
-                <button type="button" className="primary-button" onClick={() => openFabPay('month')}>
-                  Buy
-                </button>
-                <button type="button" className="trial-button" onClick={openFabTrial}>
-                  14 day free trial
-                </button>
+                {ownedFabSite ? (
+                  <button type="button" className="primary-button" onClick={() => subscribeToReactivate(ownedFabSite)}>
+                    Subscribe to reactivate
+                  </button>
+                ) : (
+                  <button type="button" className="primary-button" onClick={() => openFabPay('month')}>
+                    Buy CEO Website
+                  </button>
+                )}
               </section>
             </main>
           </div>
@@ -8061,13 +8258,12 @@ function App() {
         draft={drawingDraft}
         onChange={setDrawingDraft}
         onSave={calcSite.id ? () => saveDrawing(calcSite) : undefined}
-        onRenew={openFabPay}
-        onTrial={openFabTrial}
         onBack={leavePublished}
         pricing={fabPricing}
         routePanel={appRoute.panel || 'home'}
         onNavigate={navigateApp}
         {...historyNavProps}
+        onHistoryHome={goCalcHome}
         onSavePricing={(next) => {
           const merged = { ...emptyFabPricing(), ...next }
           delete merged.visionApiKey
@@ -8141,14 +8337,14 @@ function App() {
           <div className="title-row">
             <div className="title-lead">
               <HistoryNav
-                canBack={ceoWebsitePreviewOpen ? siteIndexRef.current > 0 : canGoBack}
+                canBack={ceoWebsitePreviewOpen ? siteIndexRef.current > 0 : Boolean(fabNav?.canBack) || canGoBack}
                 canForward={
                   ceoWebsitePreviewOpen
                     ? siteIndexRef.current < siteStackRef.current.length - 1
-                    : canGoForward
+                    : Boolean(fabNav?.canForward) || canGoForward
                 }
-                onBack={() => (ceoWebsitePreviewOpen ? goSiteHistory(-1) : goAppHistory(-1))}
-                onForward={() => (ceoWebsitePreviewOpen ? goSiteHistory(1) : goAppHistory(1))}
+                onBack={() => (ceoWebsitePreviewOpen ? goSiteHistory(-1) : fabNav?.canBack ? fabNav.back() : goAppHistory(-1))}
+                onForward={() => (ceoWebsitePreviewOpen ? goSiteHistory(1) : fabNav?.canForward ? fabNav.forward() : goAppHistory(1))}
               />
               <div>
                 <p className="eyebrow">Run sites from phone{online ? '' : ' · offline'}</p>
@@ -8407,13 +8603,18 @@ function App() {
                   const slug = cleanSlug(site.slug || site.catalogId || site.name || '')
                   const onAppPath = slug !== 'rodcroft' && slug !== 'prixburg'
                   const label = `${index + 1}) ${visibleSiteLabel(site)}${
-                    site.systemType === 'fabrication' ? ' — Fabrication website' : ''
+                    site.systemType === 'fabrication' ? ' — Fabrication Fortress' : ''
                   }`
                   if (onAppPath) {
                     return (
-                      <a key={site.id} className="profile-live-link" href={`/site/${slug}`}>
+                      <button
+                        key={site.id}
+                        type="button"
+                        className="profile-live-link"
+                        onClick={() => openPrivateSystem(site)}
+                      >
                         {label}
-                      </a>
+                      </button>
                     )
                   }
                   return (
@@ -8563,8 +8764,6 @@ function App() {
                       draft={drawingDraft}
                       onChange={setDrawingDraft}
                       onSave={fabSectionSite.id ? () => saveDrawing(fabSectionSite) : undefined}
-                      onRenew={openFabPay}
-                          onTrial={openFabTrial}
                       onBack={() => setProfileTab('gallery')}
                       backLabel="Gallery"
                       pricing={fabPricing}
@@ -8572,6 +8771,7 @@ function App() {
                       initialProject={fabLaunchProject}
                       onNavigate={() => {}}
                       {...historyNavProps}
+                      onNavChange={setFabNav}
                       onSavePricing={(next) => {
                         const merged = { ...emptyFabPricing(), ...next }
                         delete merged.visionApiKey
@@ -8601,8 +8801,6 @@ function App() {
                           draft={drawingDraft}
                           onChange={setDrawingDraft}
                           onSave={ceoActiveSite.id ? () => saveDrawing(ceoActiveSite) : undefined}
-                          onRenew={openFabPay}
-                          onTrial={openFabTrial}
                           onBack={() => setProfileWebsitePreview(false)}
                           backLabel="Dashboard"
                           pricing={fabPricing}
@@ -8610,6 +8808,7 @@ function App() {
                           initialProject={fabLaunchProject}
                           onNavigate={() => {}}
                           {...historyNavProps}
+                          onNavChange={setFabNav}
                           onSavePricing={(next) => {
                             const merged = { ...emptyFabPricing(), ...next }
                             delete merged.visionApiKey
@@ -8623,15 +8822,12 @@ function App() {
                         />
                         ) : (
                           <section className="panel-box">
-                            <h3>Fabrication website</h3>
+                            <h3>Fabrication Fortress</h3>
                             <p className="shop-copy">
                               This Zantac template website is $100/month. Pay first, or start a 14 day free trial and use it until the trial ends.
                             </p>
                             <button type="button" className="primary-button" onClick={() => subscribeToReactivate(ceoActiveSite)}>
-                              Buy
-                            </button>
-                            <button type="button" className="trial-button" onClick={startFreeTrial}>
-                              Free trial
+                              Subscribe to reactivate
                             </button>
                           </section>
                         )
@@ -8655,6 +8851,7 @@ function App() {
                     </div>
                   ) : (
                     <CeoProjectsOverview
+                      fabPricing={fabPricing}
                       accountId={signedInAccount?.id || ''}
                       sites={privateSystems.length ? privateSystems : currentProfile ? [currentProfile] : []}
                       activeSite={ceoActiveSite}
@@ -8998,7 +9195,7 @@ function App() {
             <section className="panel-box settings-page">
               <h3>Buy CEO Website</h3>
               <p className="shop-copy">
-                Choose construction (Rodcroft template), manufacturing (Prixburg template), or the fabrication website (Zantac template).
+                Choose construction (Rodcroft template), manufacturing (Prixburg template), or the Fabrication Fortress (Zantac template).
                 Swipe the pictures to see how that website solves problems at that kind of company.
               </p>
               <div className="settings-actions">
@@ -9084,8 +9281,7 @@ function App() {
               <h3>{chosenSystem.label}</h3>
               <p className="eyebrow">{chosenSystem.style}</p>
               <SystemExplainCards system={chosenSystem} />
-              {chosenSystem.id === 'fabrication' &&
-              !(signedInAccount?.websites || []).some((site) => fabTrialActive(site)) && (
+              {chosenSystem.id === 'fabrication' && !ownedFabSite && (
                 <div className="settings-actions">
                   {FAB_PLANS.map((plan) => (
                     <button
@@ -9100,13 +9296,21 @@ function App() {
                   ))}
                 </div>
               )}
-              {chosenSystem.id === 'fabrication' &&
-              (signedInAccount?.websites || []).some((site) => fabTrialActive(site)) ? (
-                <p className="shop-copy">Your 14 day free trial is already running.</p>
+              {chosenSystem.id === 'fabrication' && ownedFabSite ? (
+                <>
+                  <p className="shop-copy">
+                    {fabTrialActive(ownedFabSite)
+                      ? 'Your 14 day free trial is already running.'
+                      : 'You already have the Fabrication Fortress.'}
+                  </p>
+                  <button type="button" className="primary-button" onClick={() => openPrivateSystem(ownedFabSite)}>
+                    Open Fabrication Fortress
+                  </button>
+                </>
               ) : (
                 <>
                   <button type="button" className="primary-button" onClick={continuePreview}>
-                    {chosenSystem.id === 'fabrication' ? 'Buy' : 'Continue to EcoCash'}
+                    {chosenSystem.id === 'fabrication' ? 'Subscribe' : 'Continue to EcoCash'}
                   </button>
                   <button type="button" className="trial-button" onClick={startFreeTrial}>
                     14 day free trial
@@ -9216,7 +9420,7 @@ function App() {
                       : 'Configure your calculator details.'}
                 </p>
                 <label>
-                  {systemType === 'fabrication' ? 'Name of fabrication website' : 'Name of website'}
+                  {systemType === 'fabrication' ? 'Name of Fabrication Fortress' : 'Name of website'}
                   <input
                     type="text"
                     placeholder="Name of the website"
@@ -9401,7 +9605,7 @@ function App() {
             <div className="lock-card buy-system-card">
               <h2>Buy CEO Website</h2>
               <p className="shop-copy">
-                Construction (Rodcroft template), manufacturing (Prixburg template), or the fabrication website (Zantac template).
+                Construction (Rodcroft template), manufacturing (Prixburg template), or the Fabrication Fortress (Zantac template).
               </p>
               <div className="settings-actions">
                 {SYSTEM_TYPES.map((type) => (
@@ -9442,10 +9646,6 @@ function App() {
                 onClick={() => {
                   const site = overlay.site || currentProfile
                   const slug = cleanSlug(site?.slug || site?.catalogId || site?.name || '')
-                  if (slug && slug !== 'rodcroft' && slug !== 'prixburg') {
-                    window.location.assign(`/site/${slug}`)
-                    return
-                  }
                   openPrivateSystem(site)
                 }}
               >

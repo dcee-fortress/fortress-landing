@@ -76,11 +76,12 @@ export function useHydratedProjectRoute(projectId, resolveItem) {
   else if (checked && lastItemRef.current) item = lastItemRef.current
 
   // Ready as soon as local cache has the project — do not wait on sync.
-  const isReady = Boolean(hasHydrated && project && (checked || liveProject))
+  // A missing item waits for the calendar rebuild below before it counts as not found.
+  const isReady = Boolean(hasHydrated && project && (checked || (liveProject && item)))
 
   return {
     isReady,
-    syncReady,
+    syncReady: syncReady && checked,
     project,
     item,
   }

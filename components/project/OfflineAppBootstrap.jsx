@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { usePathname } from "next/navigation"
 import { initCapacitorShell, isCapacitorNative } from "@/lib/capacitorApp"
 import {
   applyPendingUpdateWhenOnline,
@@ -15,7 +16,7 @@ import {
   setGroveItem,
 } from "@/lib/groveClientStore"
 import { SYNC_STATUS_EVENT } from "@/lib/syncStatus"
-import { isRodcroftHost, isRodcroftProjectPath } from "@/lib/hostApps"
+import { isRodcroftHost, isRodcroftProjectPath, RODCROFT_PROJECT_PATH } from "@/lib/hostApps"
 import { warmInstalledRodcroftApp } from "@/lib/warmOfflineApp"
 import {
   getOfflinePendingCount,
@@ -30,6 +31,8 @@ import {
  * so Rodcroft can be installed from a link and used fully without signal.
  */
 export default function OfflineAppBootstrap() {
+  const pathname = usePathname()
+  const onProjectPath = isRodcroftProjectPath(pathname)
   const [installEvent, setInstallEvent] = useState(null)
   const [showInstall, setShowInstall] = useState(false)
   const [offline, setOffline] = useState(false)
@@ -53,10 +56,29 @@ export default function OfflineAppBootstrap() {
         /* ignore */
       }
     }
+    let firstOpen = false
+    const openHomeOnFirstLaunch = () => {
+      try {
+        firstOpen = window.sessionStorage.getItem("rodcroft-session-open") !== "1"
+        window.sessionStorage.setItem("rodcroft-session-open", "1")
+        if (!firstOpen) return
+        const here = window.location.pathname.replace(/\/$/, "") || "/"
+        const fortressHome =
+          new URLSearchParams(window.location.search).get("platform") === "fortress"
+        // A fresh Rodcroft open starts on the project home page.
+        // Fortress stays on its own home. A deeper link still opens that screen.
+        if (!fortressHome && (here === "/" || here === "/project")) {
+          window.location.replace(RODCROFT_PROJECT_PATH)
+        }
+      } catch {
+        /* stay on the page that opened */
+      }
+    }
     const restoreLastScreen = () => {
       try {
+        if (firstOpen) return
         if (window.sessionStorage.getItem("rodcroft-restored-last") === "1") return
-        const last = window.localStorage.getItem("rodcroft-last-path") || ""
+        const last = window.sessionStorage.getItem("rodcroft-last-path") || ""
         const here = window.location.pathname
         const hereProject = here.match(/^\/project\/([^/]+)$/)
         const lastProject = last.match(/^\/project\/([^/]+)/)
@@ -117,6 +139,7 @@ export default function OfflineAppBootstrap() {
       window.location.assign(path)
     }
     refresh()
+    openHomeOnFirstLaunch()
     rememberPath()
     if (typeof navigator !== "undefined" && navigator.onLine === false) restoreLastScreen()
     syncIfOnline()
@@ -227,7 +250,13 @@ export default function OfflineAppBootstrap() {
       window.location.reload()
     }
 
+    let hadController = Boolean(navigator.serviceWorker.controller)
     const onControllerChange = () => {
+      // The first install takes over a page that was just downloaded. Nothing to reload.
+      if (!hadController) {
+        hadController = true
+        return
+      }
       // A published interface is ready. Load it when the phone is online and nobody is typing.
       reloadSavedScreen()
     }
@@ -315,8 +344,15 @@ export default function OfflineAppBootstrap() {
     const rodcroftPage =
       isRodcroftHost(window.location.hostname) || isRodcroftProjectPath(window.location.pathname)
     if (!rodcroftPage) return undefined
-    const manifest = document.querySelector('link[rel="manifest"]')
-    if (manifest) manifest.setAttribute("href", "/rodcroft.webmanifest")
+    let manifest = document.head.querySelector('link[rel="manifest"]')
+    if (!manifest) {
+      manifest = document.createElement("link")
+      manifest.rel = "manifest"
+      document.head.appendChild(manifest)
+    }
+    if (manifest.getAttribute("href") !== "/rodcroft.webmanifest") {
+      manifest.setAttribute("href", "/rodcroft.webmanifest")
+    }
     if (isCapacitorNative()) return undefined
     if (window.matchMedia("(display-mode: standalone)").matches) return undefined
     if (window.navigator.standalone) return undefined
@@ -328,6 +364,10 @@ export default function OfflineAppBootstrap() {
     }
 
     window.addEventListener("beforeinstallprompt", onBeforeInstall)
+    if (window.__rodcroftInstall) {
+      setInstallEvent(window.__rodcroftInstall)
+      setShowInstall(true)
+    }
 
     // iOS Safari has no beforeinstallprompt — show Share → Add to Home Screen tip once.
     const isIos =
@@ -339,7 +379,7 @@ export default function OfflineAppBootstrap() {
     }
 
     return () => window.removeEventListener("beforeinstallprompt", onBeforeInstall)
-  }, [])
+  }, [onProjectPath])
 
   const handleInstall = async () => {
     if (!installEvent) return
@@ -349,6 +389,7 @@ export default function OfflineAppBootstrap() {
     } catch {
       /* dismissed */
     }
+    window.__rodcroftInstall = null
     setInstallEvent(null)
     setShowInstall(false)
   }
@@ -383,13 +424,16 @@ export default function OfflineAppBootstrap() {
           <p className="text-sm font-semibold text-zinc-900">Install Rodcroft</p>
           <p className="text-xs text-zinc-600">
             {installEvent
-              ? "Add Rodcroft to your home screen. Open it once with internet so the whole interface is saved on the phone. After that it opens with no signal. Internet is only for syncing entries."
+              ? "Install Rodcroft on this device. Open it once with internet so the interface is saved here. After that it opens with no signal. Internet is only for syncing entries."
               : "On iPhone: tap Share, then Add to Home Screen. Open it once with internet so the whole interface is saved on the phone."}
           </p>
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => setShowInstall(false)}
+              onClick={() => {
+                window.__rodcroftInstall = null
+                setShowInstall(false)
+              }}
               className="flex-1 rounded-lg border border-zinc-300 px-3 py-2 text-sm font-medium text-zinc-700"
             >
               {installEvent ? "Not now" : "Got it"}

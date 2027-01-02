@@ -21,6 +21,16 @@ export const markNetworkUsable = () => {
 /** Open the saved screen when there is no working connection. */
 export const shouldUseSavedPages = () => !readOnline() || networkUnusable
 
+/** The controlling service worker can open saved screens without reloading the app. */
+let savedPagesOpenInApp = false
+
+export const setSavedPagesOpenInApp = (supported) => {
+  savedPagesOpenInApp = Boolean(supported)
+}
+
+/** Only reload the whole document when no saved screen can open inside the app. */
+export const needsHardOfflineNavigation = () => shouldUseSavedPages() && !savedPagesOpenInApp
+
 /** True on 2G/3G / save-data — prefer local-first paths and short network budgets. */
 export const connectionIsSlow = () => {
   if (typeof navigator === 'undefined') return false

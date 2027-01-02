@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import Icon from "@/components/icon/icon"
-import { readOnline } from "@/components/fortress/offline"
+import { needsHardOfflineNavigation } from "@/components/fortress/offline"
 
 const STACK_KEY = "rodcroft-history-stack-v2"
 const INDEX_KEY = "rodcroft-history-index-v2"
@@ -194,9 +194,9 @@ export default function OfflineHistoryNav() {
     const buttons = syncButtons(stack, nextIndex)
     setCanBack(buttons.canBack)
     setCanForward(buttons.canForward)
-    // Soft nav keeps the open UI alive; hard-assign only when offline for cached HTML.
+    // Soft nav keeps the open UI alive; hard-assign only when no saved screen can open in-app.
     window.dispatchEvent(new Event("rodcroft-route-pending"))
-    if (readOnline()) {
+    if (!needsHardOfflineNavigation()) {
       router.push(target)
       return
     }
